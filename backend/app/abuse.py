@@ -349,6 +349,28 @@ def enforce_ir_complexity(ir: object) -> None:
 
 _LOGGING_CONFIGURED = False
 
+_TOKEN_QUERY_RE = re.compile(r"([?&]token=)[^&\s\"]*", re.IGNORECASE)
+
+
+class RedactTokenQueryFilter(logging.Filter):
+    """Blank out `token=` query values before uvicorn writes its access line.
+
+    The events read routes accept `?token=` so the dashboard opens from a
+    browser, and uvicorn logs every path WITH its query string -- so without
+    this the shared secret lands in the platform logs on every read. Rewrites
+    the record's string args in place; never drops a record."""
+
+    def filter(self, record: logging.LogRecord) -> bool:
+        if isinstance(record.args, tuple):
+            record.args = tuple(
+                _TOKEN_QUERY_RE.sub(r"\1[REDACTED]", a) if isinstance(a, str) else a
+                for a in record.args
+            )
+        return True
+
+
+_ACCESS_LOG_REDACTOR = RedactTokenQueryFilter()
+
 
 def configure_logging() -> None:
     """Configure stdlib logging once at startup. Never logs secrets. Idempotent
@@ -362,4 +384,7 @@ def configure_logging() -> None:
         level=level,
         format="%(asctime)s %(levelname)s %(name)s: %(message)s",
     )
+    # uvicorn has already applied its own logging config by the time the app
+    # is imported, so a filter added here sticks.
+    logging.getLogger("uvicorn.access").addFilter(_ACCESS_LOG_REDACTOR)
     _LOGGING_CONFIGURED = True

@@ -245,7 +245,9 @@ def _events_token_ok(request: Request, token: str | None) -> bool:
     if not expected:
         return False
     supplied = token or request.headers.get("x-events-token") or ""
-    return hmac.compare_digest(supplied, expected)
+    # Bytes, not str: compare_digest raises TypeError on non-ASCII str, which
+    # would turn a junk probe into a 500 instead of the uniform 404.
+    return hmac.compare_digest(supplied.encode(), expected.encode())
 
 
 @app.get("/events/summary")

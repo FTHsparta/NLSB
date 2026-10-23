@@ -13,6 +13,7 @@ than serve data, because an unset secret must never mean "readable by anyone".
 from __future__ import annotations
 
 import json
+import logging
 import threading
 
 import pytest
@@ -253,6 +254,33 @@ def test_the_token_is_accepted_by_query_or_header(client, monkeypatch):
 
     assert client.get("/events/summary?token=s3cret").status_code == 200
     assert client.get("/events/summary", headers={"X-Events-Token": "s3cret"}).status_code == 200
+
+
+def test_a_non_ascii_token_is_a_404_not_a_500(client, monkeypatch):
+    # compare_digest refuses non-ASCII str with a TypeError; a probe must not
+    # be able to tell a crash apart from a wrong token.
+    monkeypatch.setenv("NLSB_EVENTS_TOKEN", "s3cret")
+
+    assert client.get("/events/summary?token=é").status_code == 404
+    assert client.get("/events/summary/page?token=s3crét").status_code == 404
+    assert client.get("/events/summary", headers={"X-Events-Token": b"\xe9"}).status_code == 404
+
+
+def test_the_access_log_never_records_the_token(caplog):
+    # Mirrors uvicorn's own access-log call: the path argument carries the
+    # full query string, which is how `?token=` reached the platform logs.
+    with caplog.at_level(logging.INFO, logger="uvicorn.access"):
+        logging.getLogger("uvicorn.access").info(
+            '%s - "%s %s HTTP/%s" %d',
+            "203.0.113.7:51234",
+            "GET",
+            "/events/summary/page?days=7&token=s3cret",
+            "1.1",
+            200,
+        )
+
+    assert "s3cret" not in caplog.text
+    assert "/events/summary/page?days=7&token=[REDACTED]" in caplog.text
 
 
 def test_summary_aggregates_and_derives_the_numbers_worth_reading(client, monkeypatch):
