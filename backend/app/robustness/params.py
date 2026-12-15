@@ -40,12 +40,15 @@ class TunableParam:
     ``("entry", "all_of", 0, "right")``) — usable with `get_in`/`set_in`.
 
     ``identity`` describes the parameter by CONTENT rather than position
-    (Phase 12C): an indicator's type, source and period; a threshold's
-    section, side, operator, opposite operand and value. Listing the same
+    (Phase 12C): an indicator's type, source, period and every place it is
+    used; a threshold's section, side, operator, opposite operand, value and
+    the content of every and/or group enclosing it. Listing the same
     strategy's indicators or conditions in a different order -- which the
     translator is free to do -- changes every ``path`` and some
     ``param_id``s but no ``identity``, so `app.robustness.search` orders
-    parameters by it before drawing a sample.
+    parameters by it before drawing a sample. Two parameters share an
+    identity only if they are interchangeable: same content, same place in
+    the same structure, so swapping them leaves the strategy unchanged.
     """
 
     param_id: str
@@ -79,7 +82,7 @@ def extract_tunable_params(ir: dict) -> list[TunableParam]:
         )
 
     for section in ("entry", "exit"):
-        for path_suffix, value, comparison, side in _walk_condition(ir[section], ()):
+        for path_suffix, value, comparison, side, groups in _walk_condition(ir[section], (), indicators):
             path = (section, *path_suffix)
             opposite = comparison["left" if side == "right" else "right"]
             params.append(
@@ -96,6 +99,9 @@ def extract_tunable_params(ir: dict) -> list[TunableParam]:
                         comparison["op"],
                         _operand_identity(opposite, indicators),
                         value,
+                        # "RSI < 30" in two different OR branches is two
+                        # different parameters; the groups around it say which.
+                        groups,
                     ),
                 )
             )
@@ -138,17 +144,45 @@ def _comparisons(cond: dict):
 def _indicator_roles(ir: dict, indicators: dict) -> dict:
     """indicator id -> every place it is used, described by content: for
     each comparison that references it, (section, side, operator, what it is
-    compared against). Sorted, so listing order never leaks in."""
+    compared against, the groups enclosing that comparison). Sorted, so
+    listing order never leaks in."""
     roles: dict[str, list] = {}
     for section in ("entry", "exit"):
-        for comparison in _comparisons(ir[section]):
+        for comparison, groups in _comparisons_in_context(ir[section], (), indicators):
             for side, other in (("left", "right"), ("right", "left")):
                 operand = comparison[side]
                 if isinstance(operand, str) and operand in indicators:
                     roles.setdefault(operand, []).append(
-                        (section, side, comparison["op"], _operand_identity(comparison[other], indicators))
+                        (section, side, comparison["op"], _operand_identity(comparison[other], indicators), groups)
                     )
     return {ind_id: tuple(sorted(uses)) for ind_id, uses in roles.items()}
+
+
+def _comparisons_in_context(cond: dict, groups: tuple, indicators: dict):
+    """Every leaf comparison, with the content of each enclosing group,
+    innermost first."""
+    for key in ("all_of", "any_of"):
+        if key in cond:
+            inner = (_content_key(cond, indicators), *groups)
+            for c in cond[key]:
+                yield from _comparisons_in_context(c, inner, indicators)
+            return
+    yield cond, groups
+
+
+def _content_key(cond: dict, indicators: dict) -> tuple:
+    """An order-free description of a condition (sub)tree: a group is its
+    kind plus its children's keys, sorted -- AND and OR are commutative, so
+    the order of a group's children is not part of what the strategy is."""
+    for key in ("all_of", "any_of"):
+        if key in cond:
+            return (key, tuple(sorted(_content_key(c, indicators) for c in cond[key])))
+    return (
+        "comparison",
+        cond["op"],
+        _operand_identity(cond["left"], indicators),
+        _operand_identity(cond["right"], indicators),
+    )
 
 
 def _operand_identity(operand, indicators: dict) -> tuple:
@@ -163,18 +197,19 @@ def _operand_identity(operand, indicators: dict) -> tuple:
     return ("number", float(operand))
 
 
-def _walk_condition(cond: dict, prefix: tuple):
-    if "all_of" in cond:
-        for i, c in enumerate(cond["all_of"]):
-            yield from _walk_condition(c, prefix + ("all_of", i))
-    elif "any_of" in cond:
-        for i, c in enumerate(cond["any_of"]):
-            yield from _walk_condition(c, prefix + ("any_of", i))
-    else:
-        for side in ("left", "right"):
-            val = cond[side]
-            if isinstance(val, (int, float)) and not isinstance(val, bool):
-                yield prefix + (side,), val, cond, side
+def _walk_condition(cond: dict, prefix: tuple, indicators: dict, groups: tuple = ()):
+    """Numeric operands in a condition tree: (path, value, comparison, side,
+    the content of every enclosing group, innermost first)."""
+    for key in ("all_of", "any_of"):
+        if key in cond:
+            inner = (_content_key(cond, indicators), *groups)
+            for i, c in enumerate(cond[key]):
+                yield from _walk_condition(c, prefix + (key, i), indicators, inner)
+            return
+    for side in ("left", "right"):
+        val = cond[side]
+        if isinstance(val, (int, float)) and not isinstance(val, bool):
+            yield prefix + (side,), val, cond, side, groups
 
 
 def _period_grid(period: int) -> tuple:

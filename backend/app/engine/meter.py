@@ -16,6 +16,20 @@ dumper, the Phase 1 slice -- has no meter at all, so `tick()` is a no-op and
 nothing about the engine changes for it. Each request handler runs in its own
 copy of the context, so two runs can never see each other's meter.
 
+A metered run also memoizes indicator series. Walk-forward evaluates up to
+125 configurations per fold on the same in-sample slice, and before this
+every one of them recomputed every indicator the strategy declares -- yet a
+fold only ever needs one series per (indicator, period) pair, five per
+indicator. RSI's Wilder smoothing is a Python loop, so a ten-RSI strategy
+paid for ~1,250 loops per fold where 50 would do, which made it the costliest
+thing an accepted strategy could ask for and the main reason a backtest
+count was a loose proxy for time. The memo is keyed on the price frame's
+identity (the frame is held, so the identity cannot be reused) and on the
+indicator's type, source and period; a cached series is the same object the
+same function produced, so results are bit-identical -- pinned in
+`test_compute_boundary.py` by running a full robustness analysis with and
+without a meter and comparing the serialized results.
+
 `DeadlineExceeded` is a `BaseException`, NOT an `Exception`, and that is the
 load-bearing decision in this module. Walk-forward and sensitivity both wrap
 every candidate in `except Exception` on purpose -- one bad grid point must
@@ -59,9 +73,20 @@ class RunMeter:
     clock: Callable[[], float] = field(default=time.monotonic, repr=False)
     backtests: int = 0
     started: float = field(init=False)
+    _memo: dict = field(default_factory=dict, init=False, repr=False)
 
     def __post_init__(self) -> None:
         self.started = self.clock()
+
+    def indicator_memo(self, price_data: object) -> dict:
+        """The run's memo of indicator series computed on `price_data`. The
+        frame itself is kept alongside its memo, so `id(price_data)` cannot
+        be recycled for a different frame while the run is alive."""
+        frame, memo = self._memo.get(id(price_data), (None, None))
+        if frame is not price_data:
+            memo = {}
+            self._memo[id(price_data)] = (price_data, memo)
+        return memo
 
     @property
     def elapsed(self) -> float:
@@ -90,6 +115,13 @@ def tick() -> None:
 
 def active_meter() -> RunMeter | None:
     return _active.get()
+
+
+def indicator_memo(price_data: object) -> dict | None:
+    """The active run's indicator memo for `price_data`, or None outside a
+    metered run (direct callers compute every series, exactly as before)."""
+    meter = _active.get()
+    return None if meter is None else meter.indicator_memo(price_data)
 
 
 @contextmanager

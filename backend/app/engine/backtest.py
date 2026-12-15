@@ -115,12 +115,13 @@ def _build_ir_portfolio(
 
     That single path is also where a metered run is counted and stopped
     (Phase 12C, `app.engine.meter`): one tick per portfolio, taken before
-    any work, so an overdue run halts without computing another backtest.
+    any work, so an overdue run halts without computing another backtest --
+    and where the run's indicator memo is handed to the interpreter.
     """
     from app.translation.interpreter import compute_ir_warmup, interpret_ir
 
     meter.tick()
-    entries, exits = interpret_ir(ir, price_data)
+    entries, exits = interpret_ir(ir, price_data, indicator_memo=meter.indicator_memo(price_data))
     warmup = compute_ir_warmup(ir)
 
     close = price_data["Close"]

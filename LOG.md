@@ -1715,11 +1715,12 @@ now carries `walk_forward.search`, and the results panel prints it whenever
 folds ran ("125 of 3,125 — a fixed sample that always includes your
 strategy's own values"), captioned by the backend's own `sampled` flag.
 
-Measured on eleven years (seven folds): the README example dropped from 509 s
-to 20.1 s, the seven-number strategy from about four hours to 21.2 s, and the
-three-number strategy stayed at 19.4 s. On the default window as it stands
-today (2015 to now, eight folds), the README example runs in 22.9 s and the
-three-number strategy in 21.5 s.
+Measured on eleven years (seven folds), before the indicator memo below: the
+README example dropped from 509 s to 20.1 s, the seven-number strategy from
+about four hours to 21.2 s, and the three-number strategy stayed at 19.4 s.
+On the default window as it stands today (2015 to now, eight folds, memo
+on), both the README example and the three-number strategy run in about
+22 s.
 
 **Lesson — for CPU-bound Python threads, concurrency is not capacity.** The
 same 80 backtests took 15% longer split across two threads than run on one,
@@ -1801,11 +1802,16 @@ each invisible to tests the author wrote:
    way. Two listings of the README example shared 18 of 125 configurations.
    On one synthetic dataset, walk-forward degradation landed on opposite
    sides of the 0.5 verdict gate (+0.673 vs −0.204). Fixed: parameters
-   carry a content identity (for an indicator, its role too: two RSI(14)s,
-   one driving the entry and one the exit, are different parameters), the
-   grid is indexed in that order, and so is the walk-forward's last
-   tie-break. Tests reverse every list in the IR and require the same
-   sample and the same winners.
+   carry a content identity, and the grid — and walk-forward's last
+   tie-break — is indexed in that order. For an indicator the identity
+   includes its role (two RSI(14)s, one for entry and one for exit, are
+   different parameters); for a threshold it includes the content of every
+   group around it ("RSI < 30" in two different OR branches is two
+   parameters). The strongest test does not trust the identity at all: it
+   applies every sampled configuration, restates each resulting strategy
+   with group children sorted, and requires two listings of one strategy to
+   have searched exactly the same strategies. Each order test is proven to
+   fail with its fix removed.
 2. **New frontend, old backend, crash.** The two sides deploy separately and
    Vercel usually finishes first, so for a few minutes the new panel would
    read `search` off a payload that had none and replace the results with
@@ -1816,10 +1822,9 @@ each invisible to tests the author wrote:
    every other check at 154 ms per backtest, 7× typical. Padding a tree with
    single-child and/or groups costs too: every backtest re-validates the IR,
    so 340 such groups measured 2.8× typical on one machine. Fixed: caps of
-   20 conditions and 20 groups at both ends. The costliest shape the caps
-   admit (ten RSIs, whose smoothing is a Python loop) measured ~33 ms per
-   backtest on two different machines, so the full budget is ~132 s, and
-   the deadline moved from 150 s to 180 s to keep a quarter of headroom.
+   20 conditions and 20 groups at both ends. The rest of the gap was
+   indicators, and that one is fixed at its root rather than capped (see
+   the third pass below).
 4. **Waiters starved the thread pool.** On real uvicorn, 45 queued /confirms
    pushed `/health` from 0.06 s to 6.65 s. Fixed: the bounded line, the
    per-visitor limit, and an `async` health check. Re-probed with one run
@@ -1838,9 +1843,32 @@ The second pass confirmed four of the five original findings resolved and
 then found that the fix for the fifth had shipped a false number of its
 own. Its "~1.4× typical" was measured on ten SMAs; ten RSIs cost more, and
 group padding more still. It also found a residual in the order fix
-(twins). The fixes above for both are the second round. A fix carries its
-own claims, and those need the same independent check as the original
-work.
+(twins). A fix carries its own claims, and those need the same independent
+check as the original work.
+
+**Lesson — when a proxy is loose, fix the work, not the proxy.** The third
+pass found two things. Identical thresholds in different OR branches still
+fell back to list order, which group context now resolves. And the
+costliest accepted shape — ten RSIs, twenty conditions, twenty groups — on
+the largest accepted window took 164 s against the 180 s deadline, too
+little headroom for slower hardware. The tempting fixes were a smaller budget,
+which would refuse decades of history for every strategy, or a calibrated
+per-shape weighting, which is a machine-specific model in code. Instead the
+waste went away. Walk-forward ran up to 125 candidates per fold on one
+slice, and every candidate recomputed every indicator, though a fold only
+ever needs five series per indicator. RSI's smoothing is a Python loop, so
+ten RSIs meant ~1,250 loops per fold where 50 would do. A metered run now
+memoizes indicator series per price frame (`app/engine/meter.py`), keyed on
+the frame's identity, with the frame held so the id cannot be recycled. A
+cached series is the same object the same function produced, and a test
+runs a full robustness analysis metered and unmetered and requires the
+serialized results to be identical. With the memo, the costliest accepted
+run takes 108 s here, 1.3× a typical strategy on the same window (82 s,
+down from 95 s as a side effect); the reviewer's 164 s was measured before
+the memo, on a machine faster than this one. The backtest count is a faithful
+proxy again because each backtest's cost is, not because the proxy learned
+a fudge factor. The deadline stays at 180 s, 40% above the costliest
+accepted run, which leaves room for hardware a fifth slower.
 
 **CI had been red for any push since the runner image moved.** By December,
 `ubuntu-latest` resolved to Ubuntu 26.04, which has no prebuilt Python
@@ -1850,8 +1878,8 @@ ran. Main's last green run was October 23. The job is now pinned to
 reverse.
 
 **/methodology** gained new copy: the search rule in the walk-forward
-glossary entry, and the 10-number and 20-condition limits in "A limited
-strategy vocabulary". The page's limitations were approved verbatim in July,
+glossary entry, and the 10-number, 20-condition and 20-group limits in "A
+limited strategy vocabulary". The page's limitations were approved verbatim in July,
 so this copy is flagged for review. A backend test pins each sentence to the
 constant it states, so changing a constant without its sentence fails next
 to the code that changed.
@@ -1875,18 +1903,18 @@ rather than riding along here.
   `conftest.py` gained the per-test slot and client resets and env pins,
   the pattern 12A, 12B and 12E each followed.
 - Search results for strategies with three numbers or fewer are
-  bit-identical, as the fixture diff shows. The review fixes regenerated
-  every fixture byte-for-byte.
+  bit-identical, as the fixture diff shows. Every review round regenerated
+  every fixture byte-for-byte, and the indicator memo is pinned
+  bit-identical against an unmetered run.
 - No new dependencies.
 
-Suite: backend 359 → 438 (+79: 39 boundary including the copy pin, 39
-search, 1 fixture pin), frontend 194 → 211 (+17). tsc and eslint clean. CI's
+Suite: backend 359 → 442 (+83: 42 search, 40 boundary including the copy
+pin, 1 fixture pin), frontend 194 → 211 (+17). tsc and eslint clean. CI's
 frontend job ran the real Turbopack `next build` and passed; locally it was
 verified with webpack and Google Fonts mocked, because this sandbox cannot
 reach fonts.googleapis.com.
 
 Next: calibrate on Railway. Every run now logs `confirm plan: N backtests`
 and `confirm run ok: N backtests in Xs`, and X/N is the real per-backtest
-cost. Keep budget × cost × 1.8 comfortably under the deadline. Then the
-full result's parked headline metrics, and the RSI smoothing loop, which
-is now the single most expensive thing an accepted strategy can ask for.
+cost. Keep budget × cost × 1.3 comfortably under the deadline. Then the
+full result's parked headline metrics.

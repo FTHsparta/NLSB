@@ -25,9 +25,12 @@ different question, and they are listed in the order a request meets them.
    Measured on a 756-bar in-sample window: a typical strategy costs 17-25
    ms per backtest depending on the machine; 480 comparisons, which nothing
    capped before (the 2,000-node limit is a structural guard, not a cost
-   one), cost 154 ms. The costliest shape all three caps admit -- ten RSIs,
-   whose smoothing is a Python loop, with twenty comparisons -- measured
-   ~33 ms on two different machines: 1.3x and 1.8x their typical.
+   one), cost 154 ms. Indicators were the other variable cost -- RSI's
+   smoothing is a Python loop, recomputed for every candidate -- until the
+   run's indicator memo (`app.engine.meter`) made each series a one-time
+   cost per price frame. With it, the costliest shape all three caps admit
+   (ten RSIs, twenty comparisons, twenty groups) runs at ~1.3x a typical
+   strategy's cost per backtest.
 
 2. Run size -- `NLSB_MAX_BACKTESTS_PER_RUN` (4,000). Counted before anything
    runs, from the SAME fold schedule (`walk_forward.fold_count`) and search
@@ -60,9 +63,10 @@ different question, and they are listed in the order a request meets them.
 
 On the machine the defaults were measured on, a typical run on the default
 window (2015 to today -- eight folds as of late 2026, ~1,025 backtests)
-takes 20-25 seconds, and the largest accepted run (~3,900 backtests, a
-34-year window) about 95. The full budget at the costliest accepted shape
-is ~4,000 x 33 ms = 132 s, a quarter under the deadline.
+takes 20-25 seconds. The largest accepted run (~3,900 backtests, a 34-year
+window) takes 82 seconds for a typical strategy and 108 for the costliest
+shape the caps admit -- 40% under the deadline, room for hardware a fifth
+slower with a quarter to spare.
 Every run logs its planned and actual backtest counts and wall-clock time,
 so the production numbers needed to re-calibrate are in the platform logs,
 not in anyone's memory.

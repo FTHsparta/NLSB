@@ -524,6 +524,42 @@ def test_an_overdue_run_stops_within_one_backtest_despite_the_sweeps_catch_alls(
     assert exc_info.value.meter.backtests == deadline, where
 
 
+def test_the_indicator_memo_changes_speed_not_results(monkeypatch):
+    """A metered run computes each indicator series once per price frame and
+    reuses it across the candidates that share it. Reuse must be invisible:
+    the whole result, serialized, is identical to an unmetered run's -- while
+    RSI's smoothing loop runs a small fraction as often."""
+    from app.translation import interpreter
+
+    calls = {"n": 0}
+    real_rsi = interpreter.wilder_rsi
+
+    def counting_rsi(*args, **kwargs):
+        calls["n"] += 1
+        return real_rsi(*args, **kwargs)
+
+    monkeypatch.setattr(interpreter, "wilder_rsi", counting_rsi)
+    ir = {
+        "asset": {"ticker": "SPY", "asset_class": "equity"},
+        "indicators": [_indicator("rsi14", "RSI", 14), _indicator("rsi7", "RSI", 7)],
+        "entry": {"all_of": [{"left": "rsi14", "op": "<", "right": 30}, {"left": "rsi7", "op": "<", "right": 20}]},
+        "exit": {"left": "rsi14", "op": ">", "right": 70},
+        "position": {"direction": "long", "size": "full"},
+        "risk": None,
+    }  # five tunables: a sampled search, so both the grid and the sample are exercised
+    windows = dict(in_sample_bars=60, out_of_sample_bars=20, step_bars=20)
+    price_data = _price_data(90)  # one fold: enough to share a slice across 125 candidates
+
+    plain = run_robustness(ir, price_data, [], **windows)
+    calls_plain, calls["n"] = calls["n"], 0
+    with metered_run(None):
+        memoized = run_robustness(ir, price_data, [], **windows)
+    calls_memoized = calls["n"]
+
+    assert json.dumps(memoized, sort_keys=True) == json.dumps(plain, sort_keys=True)
+    assert calls_memoized * 5 < calls_plain
+
+
 def test_confirm_route_maps_the_deadline_to_504_and_frees_the_slot(api, monkeypatch):
     monkeypatch.setenv("NLSB_CONFIRM_DEADLINE_SECONDS", "0")
     api.use_prices(_price_data(200))

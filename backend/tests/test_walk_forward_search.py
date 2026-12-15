@@ -17,6 +17,7 @@ The contract, in the order these tests pin it:
 from __future__ import annotations
 
 import itertools
+import json
 import random
 from collections import Counter
 
@@ -291,13 +292,91 @@ def test_the_last_tie_break_does_not_depend_on_parameter_order():
 
 def test_a_parameter_identity_describes_content_not_position():
     tunables = {t.param_id: t for t in extract_tunable_params(_readme_ir(reverse=False))}
+    rsi14 = ("indicator", "RSI", "close", 14)
+    sma50, sma200 = ("indicator", "SMA", "close", 50), ("indicator", "SMA", "close", 200)
+    entry_group = (
+        "all_of",
+        (("comparison", "<", rsi14, ("number", 30.0)), ("comparison", ">", sma50, sma200)),
+    )
+
     assert tunables["indicators.sma200.period"].identity == (
-        "period", "SMA", "close", 200,
-        (("entry", "right", ">", ("indicator", "SMA", "close", 50)),),
+        "period", "SMA", "close", 200, (("entry", "right", ">", sma50, (entry_group,)),),
     )
     assert tunables["entry.all_of.0.right"].identity == (
-        "threshold", "entry", "right", "<", ("indicator", "RSI", "close", 14), 30,
+        "threshold", "entry", "right", "<", rsi14, 30, (entry_group,),
     )
+
+
+def _apply(ir: dict, tunables, config: dict) -> dict:
+    """The concrete strategy a configuration describes."""
+    from app.robustness.params import set_in_copy
+
+    out = ir
+    for t in tunables:
+        out = set_in_copy(out, t.path, config[t.param_id])
+    return out
+
+
+def _canonical(cond):
+    """A condition tree with every group's children sorted -- an independent,
+    deliberately naive restatement of "AND and OR are commutative", so tests
+    can compare strategies without trusting the identity under test."""
+    for key in ("all_of", "any_of"):
+        if key in cond:
+            return {key: sorted((_canonical(c) for c in cond[key]), key=json.dumps)}
+    return cond
+
+
+def _strategies_searched(ir: dict) -> set[str]:
+    tunables = extract_tunable_params(ir)
+    out = set()
+    for config in candidate_configs(tunables, plan_search(tunables)):
+        concrete = _apply(ir, tunables, config)
+        out.add(json.dumps({
+            "indicators": sorted(concrete["indicators"], key=lambda i: i["id"]),
+            "entry": _canonical(concrete["entry"]),
+            "exit": _canonical(concrete["exit"]),
+        }, sort_keys=True))
+    return out
+
+
+def _branchy_ir(*, swap: bool) -> dict:
+    """"RSI < 30 and close > SMA200, OR RSI < 30 and EMA20 > SMA50": the
+    same threshold, with identical content, in two different branches.
+    Swapping the branches is the same strategy."""
+    branches = [
+        {"all_of": [{"left": "rsi14", "op": "<", "right": 30}, {"left": "close", "op": ">", "right": "sma200"}]},
+        {"all_of": [{"left": "rsi14", "op": "<", "right": 30}, {"left": "ema20", "op": ">", "right": "sma50"}]},
+    ]
+    if swap:
+        branches.reverse()
+    return {
+        "asset": {"ticker": "SPY", "asset_class": "equity"},
+        "indicators": [
+            _indicator("rsi14", "RSI", 14), _indicator("sma200", "SMA", 200),
+            _indicator("ema20", "EMA", 20), _indicator("sma50", "SMA", 50),
+        ],
+        "entry": {"any_of": branches},
+        "exit": {"left": "rsi14", "op": ">", "right": 70},
+        "position": {"direction": "long", "size": "full"},
+        "risk": None,
+    }
+
+
+@pytest.mark.parametrize(
+    "factory",
+    [_branchy_ir, lambda swap: _readme_ir(reverse=swap), lambda swap: _twin_rsi_ir(swap=swap)],
+    ids=["same-threshold-in-two-branches", "readme-reversed", "twin-indicators"],
+)
+def test_two_listings_of_one_strategy_search_the_same_strategies(factory):
+    """The strongest form of the order-independence claim, checked without
+    trusting `identity`: apply every sampled configuration, restate each
+    resulting strategy canonically, and require the two listings to have
+    searched exactly the same set of strategies."""
+    a, b = factory(swap=False), factory(swap=True)
+    assert plan_search(extract_tunable_params(a)).sampled
+
+    assert _strategies_searched(a) == _strategies_searched(b)
 
 
 # --- 3. The sampler and its index arithmetic ---------------------------------
