@@ -13,7 +13,7 @@ from __future__ import annotations
 
 import pytest
 
-from app import abuse
+from app import abuse, compute
 from app.data.market_data import price_cache
 from app.translation import service
 from app.translation.cache import translation_cache
@@ -70,14 +70,30 @@ def _isolate_abuse_protection(monkeypatch):
     # fail closed on an unset token) unless a test sets one deliberately.
     monkeypatch.setenv("NLSB_EVENTS_ENABLED", "false")
     monkeypatch.delenv("NLSB_EVENTS_TOKEN", raising=False)
+    # Phase 12C: the compute boundary runs at its production defaults in the
+    # suite (every /confirm test goes through the real slot and deadline), so
+    # pin those defaults -- a developer's shell value for any of these must
+    # not change what a test measures. Boundary tests opt in via setenv.
+    for knob in (
+        "NLSB_MAX_BACKTESTS_PER_RUN",
+        "NLSB_CONFIRM_MAX_CONCURRENT",
+        "NLSB_CONFIRM_MAX_WAITING",
+        "NLSB_CONFIRM_QUEUE_SECONDS",
+        "NLSB_CONFIRM_DEADLINE_SECONDS",
+    ):
+        monkeypatch.delenv(knob, raising=False)
 
     # Clear process-global counters so no test inherits another's usage.
     abuse.spend_breaker.reset()
     abuse.reset_rate_limiter()
     translation_cache.clear()
     price_cache.clear()
+    compute.run_slots.reset()
+    compute.in_flight.reset()
     yield
     abuse.spend_breaker.reset()
     abuse.reset_rate_limiter()
     translation_cache.clear()
     price_cache.clear()
+    compute.run_slots.reset()
+    compute.in_flight.reset()

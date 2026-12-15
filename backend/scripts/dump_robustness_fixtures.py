@@ -339,6 +339,33 @@ def build_bull_concentration_with_verdict() -> dict:
     )
 
 
+def build_sampled_search() -> dict:
+    """Phase 12C: a four-number strategy, the smallest whose walk-forward
+    grid (5**4 = 625) exceeds the per-fold cap of 125 -- so every fold
+    searches a fixed-seed sample and the result's `walk_forward.search`
+    says so. Unlike the builders above, this one targets no verdict state:
+    it exists so the renderer's tests exercise the sampled disclosure on a
+    payload the real orchestrator produced, never a hand-edited one.
+    """
+    sparse_ir = {
+        "asset": {"ticker": "SPY"},
+        "indicators": [{"id": "rsi", "type": "RSI", "params": {"period": 14}}],
+        # Buy a dip that isn't a collapse: two entry thresholds, one exit.
+        "entry": {"all_of": [{"left": "rsi", "op": "<", "right": 30}, {"left": "rsi", "op": ">", "right": 10}]},
+        "exit": {"left": "rsi", "op": ">", "right": 70},
+    }
+    full_ir, assumptions = apply_defaults(sparse_ir)
+    return run_robustness(
+        full_ir,
+        _price_data(_ou_process(500, seed=3)),
+        assumptions,
+        in_sample_bars=200,
+        out_of_sample_bars=80,
+        step_bars=80,
+        min_trades_for_confidence=3,
+    )
+
+
 def build_no_exit() -> dict:
     sparse_ir = {
         "asset": {"ticker": "SPY"},
@@ -359,6 +386,7 @@ def main() -> None:
     _dump("bull_concentration_confirmed", build_bull_concentration_confirmed())
     _dump("bull_concentration_provisional", build_bull_concentration_provisional())
     _dump("bull_concentration_with_verdict", build_bull_concentration_with_verdict())
+    _dump("sampled_search", build_sampled_search())
     _dump("no_exit", build_no_exit())
 
 

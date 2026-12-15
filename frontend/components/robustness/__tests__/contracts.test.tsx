@@ -19,6 +19,7 @@ import bullConcentrationWithVerdictFixture from "@/fixtures/robustness/bull_conc
 import likelyOverfitFixture from "@/fixtures/robustness/likely_overfit.json";
 import noExitFixture from "@/fixtures/robustness/no_exit.json";
 import passFixture from "@/fixtures/robustness/pass.json";
+import sampledSearchFixture from "@/fixtures/robustness/sampled_search.json";
 import untestableFixture from "@/fixtures/robustness/untestable.json";
 
 import { RobustnessPanel } from "../RobustnessPanel";
@@ -32,6 +33,7 @@ const NO_EXIT_RESULT = noExitFixture as unknown as RobustnessResult;
 const BULL_CONCENTRATION_CONFIRMED_RESULT = bullConcentrationConfirmedFixture as unknown as RobustnessResult;
 const BULL_CONCENTRATION_PROVISIONAL_RESULT = bullConcentrationProvisionalFixture as unknown as RobustnessResult;
 const BULL_CONCENTRATION_WITH_VERDICT_RESULT = bullConcentrationWithVerdictFixture as unknown as RobustnessResult;
+const SAMPLED_SEARCH_RESULT = sampledSearchFixture as unknown as RobustnessResult;
 
 describe("CONTRACT 1: verdict leads, raw figures follow", () => {
   it("places the verdict label and reason before any raw Sharpe/return figure in DOM order", () => {
@@ -340,5 +342,80 @@ describe("CONTRACT 9: static limitations pointer is a sibling below the checks",
     expect(texts[2]).toBe(texts[0]);
     expect(texts[0]).toContain("close to gross");
     expect(texts[0]).toContain("next-day-close fills");
+  });
+});
+
+describe("CONTRACT 10 (Phase 12C): the walk-forward search is disclosed verbatim, captioned by the backend's own flag", () => {
+  function searchLine(result: RobustnessResult) {
+    const { unmount } = render(<RobustnessResultView result={result} />);
+    const line = screen.getByTestId("walk-forward-search");
+    const out = {
+      configs: screen.getByTestId("stat-search-configs").textContent,
+      grid: screen.getByTestId("stat-search-grid").textContent,
+      text: line.textContent ?? "",
+      insidePanel: screen.getByTestId("robustness-panel").contains(line),
+    };
+    unmount();
+    return out;
+  }
+
+  it("a full-grid search shows both backend counts and says it searched the full grid", () => {
+    const search = PASS_RESULT.walk_forward!.search!;
+    expect(search.sampled).toBe(false);
+
+    const line = searchLine(PASS_RESULT);
+    expect(line.configs).toBe(search.configs_per_fold.toLocaleString("en-US"));
+    expect(line.grid).toBe(search.grid_size.toLocaleString("en-US"));
+    expect(line.text).toContain("the full grid");
+    expect(line.text).not.toMatch(/sample/i);
+    expect(line.insidePanel).toBe(true);
+  });
+
+  it("a sampled search (a real orchestrator payload, not an edited one) says it was a fixed sample that keeps the strategy's own values", () => {
+    const search = SAMPLED_SEARCH_RESULT.walk_forward!.search!;
+    expect(search.sampled).toBe(true);
+
+    const line = searchLine(SAMPLED_SEARCH_RESULT);
+    expect(line.configs).toBe("125");
+    expect(line.grid).toBe("625");
+    expect(line.text).toContain("a fixed sample that always includes your strategy's own values");
+    expect(line.text).not.toContain("the full grid");
+  });
+
+  it("the caption follows the backend's `sampled` flag, never a comparison of the two counts", () => {
+    // Equal counts with sampled=true is not a state the backend emits; the
+    // point is that the component would believe the flag over the arithmetic.
+    const forged = {
+      ...PASS_RESULT,
+      walk_forward: {
+        ...PASS_RESULT.walk_forward!,
+        search: { ...PASS_RESULT.walk_forward!.search!, sampled: true },
+      },
+    } as RobustnessResult;
+    expect(searchLine(forged).text).toContain("a fixed sample");
+  });
+
+  it("renders nothing -- and never crashes -- for a result from a backend that predates the field", () => {
+    // Frontend and backend deploy separately; for a few minutes the new UI
+    // can receive a pre-Phase-12C payload with no `search` key at all.
+    const legacyWalkForward: Record<string, unknown> = { ...PASS_RESULT.walk_forward! };
+    delete legacyWalkForward.search;
+    const legacy = { ...PASS_RESULT, walk_forward: legacyWalkForward } as unknown as RobustnessResult;
+
+    render(<RobustnessResultView result={legacy} />);
+
+    expect(screen.getByTestId("section-walk-forward")).toBeInTheDocument();
+    expect(screen.getByTestId("stat-aggregate-is-sharpe")).toBeInTheDocument();
+    expect(screen.queryByTestId("walk-forward-search")).not.toBeInTheDocument();
+  });
+
+  it("is absent when walk-forward made no folds -- nothing was searched, so there is nothing to describe", () => {
+    const noFolds = {
+      ...PASS_RESULT,
+      walk_forward: { ...PASS_RESULT.walk_forward!, folds: [] },
+    } as RobustnessResult;
+    render(<RobustnessResultView result={noFolds} />);
+    expect(screen.getByTestId("section-walk-forward")).toBeInTheDocument();
+    expect(screen.queryByTestId("walk-forward-search")).not.toBeInTheDocument();
   });
 });

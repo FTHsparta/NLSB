@@ -35,6 +35,11 @@ CORS involved.
 | `NLSB_MAX_BODY_BYTES` | `65536` | Request body size cap, all routes (→ 413). | Backend (optional) |
 | `NLSB_MAX_IR_DEPTH` | `40` | Max client-supplied IR nesting depth at `/confirm` (→ 422). | Backend (optional) |
 | `NLSB_MAX_IR_NODES` | `2000` | Max client-supplied IR node count at `/confirm` (→ 422). | Backend (optional) |
+| `NLSB_MAX_BACKTESTS_PER_RUN` | `4000` | Per-run compute budget (Phase 12C). A run's backtests are counted before it starts; a window too long to fit is refused with the earliest start date that does (→ 422). | Backend (optional) |
+| `NLSB_CONFIRM_MAX_CONCURRENT` | `1` | Robustness runs allowed at once. Runs are GIL-bound threads, so raising this adds no throughput — it slows every run. | Backend (leave default) |
+| `NLSB_CONFIRM_MAX_WAITING` | `4` | Runs allowed to wait in line behind the running one. Each waiter holds one of the server's 40 worker threads (shared with `/translate`), so a request that finds the line full gets an immediate 503. One run in flight per visitor (→ 429). | Backend (optional) |
+| `NLSB_CONFIRM_QUEUE_SECONDS` | `30` | How long a run waits for a free slot before getting a 503 with `Retry-After`. | Backend (optional) |
+| `NLSB_CONFIRM_DEADLINE_SECONDS` | `180` | Wall-clock limit for one run; it stops within one backtest of this (→ 504). A non-finite or negative value falls back to the default. | Backend (optional) |
 | `NLSB_EVENTS_ENABLED` | `true` | Record aggregate funnel counts (Phase 12E). | Backend (optional) |
 | `NLSB_DATA_DIR` | `/data` | Directory holding `events.sqlite3`. **Must match the Railway volume's mount path** — see below. | Backend |
 | `NLSB_EVENTS_TOKEN` | *(unset)* | Shared secret for the event read routes. **Unset ⇒ both routes 404** (fails closed). Secret — dashboard only. | Backend |
@@ -46,7 +51,32 @@ CORS involved.
 
 Rate limits are per-process and in-memory (Phase 8A design note): run a
 **single instance / single worker** unless you move the limiter storage to a
-shared store like Redis.
+shared store like Redis. The Phase 12C run slots are per-process too, so
+the same rule keeps the concurrency limit meaning what it says.
+
+### Calibrating the compute boundary (Phase 12C)
+
+The defaults were measured on a 2-core sandbox: a typical strategy costs
+~21 ms per backtest, and the costliest shape the strategy-size caps admit
+(ten RSIs, twenty conditions, twenty and/or groups) ~1.3–1.4× that, because
+a run computes each indicator series once and reuses it. A typical run on the
+default window (~1,000 backtests) takes 20–25 s. The largest accepted window
+(~3,900 backtests) takes ~82 s for a typical strategy and ~108 s for the
+costliest one.
+Production hardware differs, so every run logs what it planned and what it
+cost (illustrative values):
+
+```
+INFO app.translation.service: confirm plan: 899 backtests (15 sensitivity + 7 folds x 125 of 125 configs), budget 4000
+INFO app.compute: confirm run ok: 899 backtests in 15.2s
+```
+
+Divide seconds by backtests for the real per-backtest cost, then keep
+`NLSB_MAX_BACKTESTS_PER_RUN` × that cost × ~1.4 (the costliest accepted
+strategy shape) comfortably under `NLSB_CONFIRM_DEADLINE_SECONDS`. A
+`confirm run deadline:` line means a run hit the wall clock. On the
+measured hardware even the costliest accepted run finishes in ~108 s, so
+treat one as a calibration signal, not noise.
 
 ## Backend — Render
 

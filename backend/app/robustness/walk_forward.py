@@ -15,11 +15,15 @@ Window defaults (bars, not calendar time, to keep folds exact regardless of
 weekends/holidays): IS=756 bars (~3 trading years), OOS=252 bars (~1 year),
 step=252 bars (~1 year) -- a reasonable default for a strategy backtested
 over a decade-plus of daily bars. All three are caller-configurable.
+
+The in-sample search (Phase 12C) evaluates the full parameter grid when it
+has at most `search.MAX_CONFIGS_PER_FOLD` configurations and a fixed-seed
+sample of that many otherwise; see `app.robustness.search` for the rule and
+why. Every result reports the plan it ran under in `search`.
 """
 
 from __future__ import annotations
 
-import itertools
 import math
 from dataclasses import dataclass
 
@@ -27,6 +31,7 @@ import pandas as pd
 
 from app.engine.backtest import run_ir_backtest
 from app.robustness.params import TunableParam, extract_tunable_params, set_in_copy
+from app.robustness.search import MAX_CONFIGS_PER_FOLD, SearchPlan, candidate_configs, plan_search
 
 DEFAULT_IN_SAMPLE_BARS = 756
 DEFAULT_OUT_OF_SAMPLE_BARS = 252
@@ -66,6 +71,32 @@ class WalkForwardResult:
     aggregate_is_sharpe: float
     aggregate_oos_sharpe: float
     degradation: float  # aggregate_is_sharpe - aggregate_oos_sharpe
+    # The in-sample search every fold ran (Phase 12C). Always set by
+    # `run_walk_forward`; the default exists only so hand-built results in
+    # verdict tests, which never searched anything, stay constructible.
+    search: SearchPlan | None = None
+
+
+def fold_count(
+    n_bars: int,
+    *,
+    in_sample_bars: int = DEFAULT_IN_SAMPLE_BARS,
+    out_of_sample_bars: int = DEFAULT_OUT_OF_SAMPLE_BARS,
+    step_bars: int = DEFAULT_STEP_BARS,
+) -> int:
+    """Number of folds `run_walk_forward` makes from `n_bars` of history.
+
+    The ONE definition of the fold schedule: `run_walk_forward` iterates
+    exactly this many folds, and the budget layer (`app.compute`) counts a
+    run's backtests from it before the run starts, so the estimate and the
+    run cannot disagree about how much work a window implies.
+    """
+    if step_bars < 1:
+        raise ValueError(f"step_bars must be at least 1, got {step_bars!r}")
+    span = in_sample_bars + out_of_sample_bars
+    if n_bars < span:
+        return 0
+    return (n_bars - span) // step_bars + 1
 
 
 def run_walk_forward(
@@ -78,15 +109,21 @@ def run_walk_forward(
     fees: float = RETAIL_FEES,
     slippage: float = RETAIL_SLIPPAGE,
     min_trades_for_confidence: int = DEFAULT_MIN_TRADES_FOR_CONFIDENCE,
+    max_configs_per_fold: int = MAX_CONFIGS_PER_FOLD,
 ) -> WalkForwardResult:
     tunables = extract_tunable_params(ir)
-    candidates = _candidate_configs(tunables)
+    search = plan_search(tunables, max_configs_per_fold)
+    candidates = candidate_configs(tunables, search)
 
     folds: list[FoldResult] = []
-    fold_index = 0
-    start = 0
-    n = len(price_data)
-    while start + in_sample_bars + out_of_sample_bars <= n:
+    n_folds = fold_count(
+        len(price_data),
+        in_sample_bars=in_sample_bars,
+        out_of_sample_bars=out_of_sample_bars,
+        step_bars=step_bars,
+    )
+    for fold_index in range(n_folds):
+        start = fold_index * step_bars
         is_slice = price_data.iloc[start : start + in_sample_bars]
         oos_slice = price_data.iloc[
             start + in_sample_bars : start + in_sample_bars + out_of_sample_bars
@@ -104,8 +141,6 @@ def run_walk_forward(
                 min_trades_for_confidence,
             )
         )
-        fold_index += 1
-        start += step_bars
 
     is_sharpes = [f.is_sharpe for f in folds if not math.isnan(f.is_sharpe)]
     oos_sharpes = [f.oos_sharpe for f in folds if not math.isnan(f.oos_sharpe)]
@@ -120,6 +155,7 @@ def run_walk_forward(
         aggregate_is_sharpe=agg_is,
         aggregate_oos_sharpe=agg_oos,
         degradation=degradation,
+        search=search,
     )
 
 
@@ -208,14 +244,6 @@ def _run_fold(
     )
 
 
-def _candidate_configs(tunables: list[TunableParam]) -> list[dict]:
-    if not tunables:
-        return [{}]
-    ids = [t.param_id for t in tunables]
-    grids = [t.grid for t in tunables]
-    return [dict(zip(ids, values)) for values in itertools.product(*grids)]
-
-
 def _apply_candidate(ir: dict, tunables: list[TunableParam], candidate: dict) -> dict:
     mutated = ir
     for t in tunables:
@@ -227,7 +255,12 @@ def _select_best(scored: list[tuple], stated_values: dict, tunables: list[Tunabl
     """Pick the candidate with the highest IS Sharpe. Ties broken
     deterministically: closest to the stated values, then smallest total
     magnitude (the "simpler" config), then canonical grid order -- so
-    re-running the same fold always picks the same candidate."""
+    re-running the same fold always picks the same candidate.
+
+    "Canonical" means ordered by each parameter's content identity, not its
+    position in the IR (Phase 12C), so the last tie-break -- like the search
+    itself -- cannot depend on how the translator listed the strategy."""
+    by_content = sorted(tunables, key=lambda t: t.identity)
 
     def sort_key(item):
         candidate, sharpe, _num_trades, _total_return, error = item
@@ -236,7 +269,7 @@ def _select_best(scored: list[tuple], stated_values: dict, tunables: list[Tunabl
             abs(candidate[t.param_id] - stated_values[t.param_id]) for t in tunables
         )
         magnitude = sum(abs(v) for v in candidate.values())
-        canonical = tuple(candidate[t.param_id] for t in tunables)
+        canonical = tuple(candidate[t.param_id] for t in by_content)
         return (-sharpe_key, distance_from_stated, magnitude, canonical)
 
     return min(scored, key=sort_key)

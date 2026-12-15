@@ -1662,3 +1662,276 @@ one file plus its test, which was the point.
 Next: mount the volume and set the token on Railway — until both exist,
 this phase records nothing durable. Then the compute boundary: /confirm
 still has no concurrency limit and no request timeout.
+
+## 2026-12-14 — Phase 12C: the compute boundary, and the README's own example
+
+**Lesson — the most expensive request was never an attack; it was the
+example in our own README.** The compute boundary sat at the bottom of three
+consecutive entries as "Next", framed as hardening against abuse. Measuring
+it found something worse. Walk-forward searched the full Cartesian product of
+every tunable's five-value grid: 5^P configurations, re-run on every fold, so
+cost grew fivefold with each number in a strategy. On eleven years of daily
+bars (seven folds), the three-number RSI strategy measured 19 seconds. The
+README's own example — "buy SPY when RSI drops below 30 and the 50-day MA is
+above the 200-day; sell when RSI exceeds 70", five numbers — measured 509
+seconds: about 21,900 backtests for one request. Seven numbers extrapolates
+to about four hours. Phase 12B's recorded "under 15 seconds" was true, and it
+was measured on the example chips, every one of which has three numbers or
+fewer. A latency figure is a property of the inputs it was measured on, and
+the chips were the only inputs anyone had timed.
+
+Four limits now stand between a request and the engine (`app/compute.py`),
+each answering a different question, in the order a request meets them:
+
+| Limit | Default | Refusal |
+|---|---|---|
+| Strategy size | 10 tunable numbers, 20 conditions, 20 and/or groups (code constants) | "unsupported" at /translate; 400 at /confirm |
+| Run size: backtests, counted before the run | 4,000 (`NLSB_MAX_BACKTESTS_PER_RUN`) | 422 naming a start date that fits |
+| Concurrency | 1 running, 4 waiting for up to 30 s, 1 in flight per visitor | 503 + Retry-After; 429 for a second run from one visitor |
+| Wall clock | 180 s (`NLSB_CONFIRM_DEADLINE_SECONDS`) | 504, stopped within one backtest |
+
+**The search rule is one sentence.** Each fold searches the full grid when
+it has at most 125 configurations, and otherwise a fixed-seed uniform sample
+of exactly 125 that always includes the stated configuration
+(`app/robustness/search.py`). 125 is the full grid of a three-number
+strategy, so every strategy that used to finish in seconds is searched
+exactly as before: same candidates, same order. The fixture regeneration
+proves it, because the diff across all seven full-result fixtures is the new
+`search` block and nothing else, and every walk-forward number is
+byte-identical.
+
+Random search won over a coarser grid, which would silently change what
+"nearby" means for every strategy, and over coordinate descent, which finds
+a different local optimum depending on parameter order. Its guarantee
+doesn't depend on dimension: 125 draws land at least one configuration in
+the grid's best 5% with probability 1 − 0.95¹²⁵ ≈ 99.8%. The sample is drawn
+with Floyd's algorithm using only `random.random()`, the one method whose
+sequence CPython promises across versions; `random.sample` makes no such
+promise. The grid is indexed by each parameter's content, not its list
+position (`TunableParam.identity`), for a reason the review below explains.
+A test pins the sampled configurations literally, because a changed seed is
+still "deterministic" and would sail past a determinism test. Every result
+now carries `walk_forward.search`, and the results panel prints it whenever
+folds ran ("125 of 3,125 — a fixed sample that always includes your
+strategy's own values"), captioned by the backend's own `sampled` flag.
+
+Measured on eleven years (seven folds), before the indicator memo below: the
+README example dropped from 509 s to 20.1 s, the seven-number strategy from
+about four hours to 21.2 s, and the three-number strategy stayed at 19.4 s.
+On the default window as it stands today (2015 to now, eight folds, memo
+on), both the README example and the three-number strategy run in about
+22 s.
+
+**Lesson — for CPU-bound Python threads, concurrency is not capacity.** The
+same 80 backtests took 15% longer split across two threads than run on one,
+because the work is GIL-bound. A second concurrent run adds no throughput:
+it halves both runs' speed, and under a deadline it can turn two finishing
+runs into two timeouts. So the limit is one run at a time. Behind it is a
+short line rather than an unbounded one, because every waiter holds one of
+the server's 40 worker threads, and `/translate` shares that pool. One
+visitor gets one place in it. `/health` is now `async`, so a full line can
+never starve the platform's health check into restarting the container
+mid-run. Raising the concurrency limit means nothing until runs move into
+processes.
+
+**Lesson — a deadline that `except Exception` can catch is not a
+deadline.** Sensitivity and walk-forward both wrap each candidate in
+`except Exception`, correctly, because one bad grid point must not abort a
+sweep. An ordinary timeout exception raised inside either would have been
+filed as a failed candidate, and the run would have carried on.
+`DeadlineExceeded` is therefore a `BaseException`, for the same reason
+`asyncio.CancelledError` became one in Python 3.8. The meter
+(`app/engine/meter.py`) ticks once per portfolio in `_build_ir_portfolio`,
+the single path every backtest already takes, and checks the clock before
+each one. An injected clock that advances one second per reading proves the
+run stops after exactly N backtests, with the cut placed inside each sweep in
+turn. The active meter rides a `ContextVar`, so direct callers of the engine
+have no meter and see no change.
+
+One alternative was rejected, and the reason should be on the record. A
+process pool would give a hard kill and real parallelism. It would also add
+per-restart imports of vectorbt and numba (`spawn` on Windows, where
+development happens), a pickling boundary around every run, and another copy
+of the stack in memory per slot. All of that buys multi-core throughput the
+traffic doesn't need yet. A cooperative check between ~20 ms backtests stops
+a run just as surely, so the process pool waits until a second slot is worth
+having.
+
+**Placement is the design, the same way it was for the spend gate.** Every
+cheap refusal runs first: schema, stops, strategy size, runnable window,
+budget. Only then is the guard entered, around the suite and nothing else,
+passed in as a `run_guard` hook with the same shape as `before_llm`. A
+refused request never waits in line or holds a slot. A test pins this with
+every slot taken and a zero-second queue: a stop-bearing IR still gets its
+own 400. The price fetch happens outside the slot too, so a slow vendor
+never holds the one thing every other visitor is waiting for. The slot is
+released on every path, including a crash.
+
+**Refuse, don't clamp — again.** A window too long for the budget gets a 422
+that names a start date that fits and how many years that still covers. The
+date has a month of slack, because with no end date the window ends "today",
+and a suggestion that fit to the exact bar would be refused again by the next
+trading day. It is pinned to be exactly that conservative and no more. At the
+default budget this only bites past about 35 years, so SPY from 1993 runs,
+dot-com and 2008 included. Shrinking the per-fold search on long windows to
+keep cost flat was the other option. It was rejected because it would make
+walk-forward lenient on precisely the long windows people use to be strict.
+No-exit strategies are exempt, because walk-forward never runs on that path.
+`walk_forward.fold_count` is now the one definition of the fold schedule,
+used by both the run and the budget. Tests pin it against the original
+schedule, restated independently, and pin the budget's count against the
+meter's real count for sampled and full searches.
+
+**A smaller find on the way: refusals the user could never read.** The
+frontend headlined generic copy for every status and kept the backend's
+sentence under "Technical details". So the 12B coverage refusal hid its
+start date, and the daily usage limit's "try again tomorrow" was shown as
+"try again shortly", even though `abuse.py`'s docstring said the frontend
+rendered that exact shape. Deliberate refusals (422, 429, 503 and 504 with a
+JSON `detail` string) now headline the backend's sentence verbatim. A proxy's
+HTML 504, list-shaped validation errors and every 500 keep the friendly
+fallback.
+
+**Lesson — an independent review finds what a passing suite structurally
+can't.** A second agent that hadn't seen this work reviewed the diff and
+probed it with its own scripts. It found no blockers and four real problems,
+each invisible to tests the author wrote:
+
+1. **The sample depended on list order.** It was indexed by position, and the
+   translator is free to order a strategy's indicators and conditions any
+   way. Two listings of the README example shared 18 of 125 configurations.
+   On one synthetic dataset, walk-forward degradation landed on opposite
+   sides of the 0.5 verdict gate (+0.673 vs −0.204). Fixed: parameters
+   carry a content identity, and the grid — and walk-forward's last
+   tie-break — is indexed in that order. For an indicator the identity
+   includes its role (two RSI(14)s, one for entry and one for exit, are
+   different parameters); for a threshold it includes the content of every
+   group around it ("RSI < 30" in two different OR branches is two
+   parameters). The strongest test does not trust the identity at all: it
+   applies every sampled configuration, restates each resulting strategy
+   with group children sorted, and requires two listings of one strategy to
+   have searched exactly the same strategies. Each order test is proven to
+   fail with its fix removed.
+2. **New frontend, old backend, crash.** The two sides deploy separately and
+   Vercel usually finishes first, so for a few minutes the new panel would
+   read `search` off a payload that had none and replace the results with
+   the error page. Fixed: `search` is optional and its absence renders
+   nothing.
+3. **The cost proxy had holes.** The tunable cap bounds indicators but not
+   comparisons between them, and 480 indicator-vs-indicator conditions pass
+   every other check at 154 ms per backtest, 7× typical. Padding a tree with
+   single-child and/or groups costs too: every backtest re-validates the IR,
+   so 340 such groups measured 2.8× typical on one machine. Fixed: caps of
+   20 conditions and 20 groups at both ends. The rest of the gap was
+   indicators, and that one is fixed at its root rather than capped (see
+   the third pass below).
+4. **Waiters starved the thread pool.** On real uvicorn, 45 queued /confirms
+   pushed `/health` from 0.06 s to 6.65 s. Fixed: the bounded line, the
+   per-visitor limit, and an `async` health check. Re-probed with one run
+   going plus 50 requests: `/health` answered in 0.013–0.066 s and worker
+   threads peaked at 15 of 40. The 429 is keyed on the network address, so
+   it says "a backtest from your network", not "you".
+
+The review also caught stale numbers (the default window had grown to eight
+folds; "21,875 backtests" counted only the in-sample search), a fold-count
+test that had become tautological once walk-forward started calling the
+function it checked, and a deadline that `NLSB_CONFIRM_DEADLINE_SECONDS=nan`
+would silently disable. All fixed and pinned.
+
+**Lesson — a review isn't done until the reviewer has checked the fixes.**
+The second pass confirmed four of the five original findings resolved and
+then found that the fix for the fifth had shipped a false number of its
+own. Its "~1.4× typical" was measured on ten SMAs; ten RSIs cost more, and
+group padding more still. It also found a residual in the order fix
+(twins). A fix carries its own claims, and those need the same independent
+check as the original work.
+
+**Lesson — when a proxy is loose, fix the work, not the proxy.** The third
+pass found two things. Identical thresholds in different OR branches still
+fell back to list order, which group context now resolves. And the
+costliest accepted shape — ten RSIs, twenty conditions, twenty groups — on
+the largest accepted window took 164 s against the 180 s deadline, too
+little headroom for slower hardware. The tempting fixes were a smaller budget,
+which would refuse decades of history for every strategy, or a calibrated
+per-shape weighting, which is a machine-specific model in code. Instead the
+waste went away. Walk-forward ran up to 125 candidates per fold on one
+slice, and every candidate recomputed every indicator, though a fold only
+ever needs five series per indicator. RSI's smoothing is a Python loop, so
+ten RSIs meant ~1,250 loops per fold where 50 would do. A metered run now
+memoizes indicator series per price frame (`app/engine/meter.py`), keyed on
+the frame's identity, with the frame held so the id cannot be recycled. A
+cached series is the same object the same function produced, and a test
+runs a full robustness analysis metered and unmetered and requires the
+serialized results to be identical. With the memo, the costliest accepted
+run takes 108 s here, 1.3–1.4× a typical strategy on the same window (82 s,
+down from 95 s as a side effect); the reviewer's 164 s was measured before
+the memo, on a machine faster than this one, and 103–104 s after it. The backtest count is a faithful
+proxy again because each backtest's cost is, not because the proxy learned
+a fudge factor. The deadline stays at 180 s, and the costliest accepted
+run finishes 40% under it, which leaves room for hardware a fifth slower.
+
+**The fourth pass checked the memo itself, and found the one input that
+broke its promise.** JSON Schema counts `14.0` as an integer, and Python
+hashes `14.0 == 14`, but the indicator code does not treat them alike. A
+schema-valid IR with one RSI period written as `14.0` and another as `14`
+let the float borrow the int's memoized series, so the metered run completed
+where an unmetered one would have raised. The memo key now carries the
+period's type, and a test pins that both paths fail identically. It also
+found one contrived order residual: two RSI(14) twins compared with "< 30"
+inside one OR group, where only the twin's role told the thresholds apart. A
+threshold now identifies the indicator it is compared against by role as
+well as content. Each fix is pinned by a test shown to fail without it.
+
+**CI had been red for any push since the runner image moved.** By December,
+`ubuntu-latest` resolved to Ubuntu 26.04, which has no prebuilt Python
+3.14.2, so the backend job failed in `setup-python` before a single test
+ran. Main's last green run was October 23. The job is now pinned to
+`ubuntu-24.04`. The runner moves to the version production runs, not the
+reverse.
+
+**/methodology** gained new copy: the search rule in the walk-forward
+glossary entry, and the 10-number, 20-condition and 20-group limits in "A
+limited strategy vocabulary". The page's limitations were approved verbatim in July,
+so this copy is flagged for review. A backend test pins each sentence to the
+constant it states, so changing a constant without its sentence fails next
+to the code that changed.
+
+**Parked (found, not fixed):** an IR whose indicator period is written as
+a float (`14.0`) passes schema validation and then fails inside the RSI
+loop, so `/confirm` answers 500 rather than a clean 400. That predates this
+phase and behaves the same with or without the memo; the fix is to reject
+or coerce non-integer-typed periods at the run boundary. Separately, 20
+cases in `test_ir_fuzzing.py` POST to
+/confirm without overriding the price fetcher, so they call real yfinance; a
+probe caught them reaching `fc.yahoo.com`. In CI they depend on Yahoo.
+Offline, the 19 "hostile IR is rejected cleanly" cases still pass, but
+through a 422 from the failed data fetch rather than the IR rejection they
+are named for. The fix is a module-level price-fetcher override in that
+file. It changes what existing tests exercise, so it gets its own change
+rather than riding along here.
+
+**Invariants:**
+- INV-1: `/confirm` is still the sole run path. The guard is entered inside
+  `confirm_robustness` and nowhere else.
+- Display corollary: the new caption branches on the backend's `sampled`
+  boolean only. A test hands the panel a contradictory payload to prove it
+  believes the flag over the arithmetic.
+- Every prior test is green and unmodified: 359 backend, 194 frontend.
+  `conftest.py` gained the per-test slot and client resets and env pins,
+  the pattern 12A, 12B and 12E each followed.
+- Search results for strategies with three numbers or fewer are
+  bit-identical, as the fixture diff shows. Every review round regenerated
+  every fixture byte-for-byte, and the indicator memo is pinned
+  bit-identical against an unmetered run.
+- No new dependencies.
+
+Suite: backend 359 → 444 (+85: 43 search, 41 boundary including the copy
+pin, 1 fixture pin), frontend 194 → 211 (+17). tsc and eslint clean. CI's
+frontend job ran the real Turbopack `next build` and passed; locally it was
+verified with webpack and Google Fonts mocked, because this sandbox cannot
+reach fonts.googleapis.com.
+
+Next: calibrate on Railway. Every run now logs `confirm plan: N backtests`
+and `confirm run ok: N backtests in Xs`, and X/N is the real per-backtest
+cost. Keep budget × cost × 1.4 comfortably under the deadline. Then the
+full result's parked headline metrics.

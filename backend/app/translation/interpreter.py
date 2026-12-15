@@ -159,6 +159,7 @@ def interpret_ir(
     price_data: pd.DataFrame,
     *,
     validate: bool = True,
+    indicator_memo: dict | None = None,
 ) -> tuple[pd.Series, pd.Series]:
     """Turn a strategy IR into ``(entry_signals, exit_signals)``.
 
@@ -178,6 +179,12 @@ def interpret_ir(
         If True (default), schema-validate *ir* first.  Pass False only in
         tests that deliberately supply a malformed IR to exercise the
         interpreter's own whitelist checks.
+    indicator_memo:
+        Optional dict of already-computed indicator series for THIS
+        *price_data*, keyed by (type, source, period type, period) and filled as series
+        are computed (Phase 12C: a metered run passes one per price frame,
+        see `app.engine.meter`). The whitelist check still runs for every
+        indicator, before any lookup. None computes every series.
 
     Raises
     ------
@@ -202,18 +209,27 @@ def interpret_ir(
                 f"Allowed: {sorted(_ALLOWED_INDICATOR_TYPES)}"
             )
         period: int = ind["params"]["period"]
-        source_col = _PRICE_COL[ind["source"]]
-        src: pd.Series = price_data[source_col]
+        # The period's TYPE is part of the key: JSON Schema counts 14.0 as an
+        # integer, Python hashes 14.0 == 14, and the indicator functions do
+        # not treat them alike. Without it, a run with the memo could borrow
+        # a series a run without it would never have computed.
+        key = (ind_type, ind["source"], type(period).__name__, period)
+        series = indicator_memo.get(key) if indicator_memo is not None else None
+        if series is None:
+            source_col = _PRICE_COL[ind["source"]]
+            src: pd.Series = price_data[source_col]
 
-        if ind_type == "RSI":
-            series = wilder_rsi(src, period=period)
-        elif ind_type == "SMA":
-            series = sma(src, period=period)
-        elif ind_type == "EMA":
-            series = ema(src, period=period)
-        else:
-            # Unreachable after the whitelist check above, but keeps mypy happy.
-            raise IRInterpreterError(f"Unknown indicator type: {ind_type!r}")
+            if ind_type == "RSI":
+                series = wilder_rsi(src, period=period)
+            elif ind_type == "SMA":
+                series = sma(src, period=period)
+            elif ind_type == "EMA":
+                series = ema(src, period=period)
+            else:
+                # Unreachable after the whitelist check above, but keeps mypy happy.
+                raise IRInterpreterError(f"Unknown indicator type: {ind_type!r}")
+            if indicator_memo is not None:
+                indicator_memo[key] = series
 
         indicator_series[ind["id"]] = series
 

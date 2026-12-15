@@ -10,13 +10,16 @@ from __future__ import annotations
 
 import logging
 from collections.abc import Callable
+from contextlib import AbstractContextManager, nullcontext
 from dataclasses import dataclass, field
 
 import jsonschema
 import pandas as pd
 
+from app.compute import complexity_reason, enforce_run_budget
 from app.engine.backtest import BacktestResult, run_ir_backtest
 from app.robustness.robustness import run_robustness
+from app.robustness.verdict import is_no_exit_strategy
 from app.translation.cache import cache_key, translation_cache
 from app.translation.defaults import Assumption
 from app.translation.interpreter import IRInterpreterError, compute_ir_warmup, validate_ir
@@ -115,6 +118,16 @@ def _reject_unsimulated_risk(ir: dict) -> None:
         raise IRInterpreterError(reason)
 
 
+def _reject_overcomplex(ir: dict) -> None:
+    """`compute.complexity_reason` as a raise -- the /confirm-side half of
+    the strategy-size limit (Phase 12C), mirroring `_reject_unsimulated_risk`:
+    /translate declines before a gate exists, and a direct POST to the run
+    path is declined here."""
+    reason = complexity_reason(ir)
+    if reason is not None:
+        raise IRInterpreterError(reason)
+
+
 @dataclass
 class TranslationResponse:
     status: str  # "ok" | "unsupported" | "error"
@@ -191,11 +204,15 @@ def translate(
     # runs BEFORE the restatement is built, so a stop-bearing IR never
     # becomes a confirmable gate payload — it reuses the existing
     # "unsupported" surface instead of confirming a strategy that wouldn't run.
-    risk_reason = unsimulated_risk_reason(result.full_ir)
-    if risk_reason is not None:
+    #
+    # Phase 12C adds the strategy-size limit to the same check, for the same
+    # reason: a strategy too large to test in one run is declined before a
+    # gate exists, not after the user has confirmed it and waited.
+    refusal = unsimulated_risk_reason(result.full_ir) or complexity_reason(result.full_ir)
+    if refusal is not None:
         return TranslationResponse(
             status="unsupported",
-            message=risk_reason,
+            message=refusal,
             retries=len(result.attempts) - 1 if result.attempts else 0,
         )
 
@@ -253,6 +270,7 @@ def confirm(
     """Run the backtest for a user-confirmed IR. The only place this happens."""
     validate_ir(ir)
     _reject_unsimulated_risk(ir)
+    _reject_overcomplex(ir)
     return run_ir_backtest(ir, price_data, fees=fees, slippage=slippage)
 
 
@@ -265,6 +283,8 @@ def confirm_robustness(
     slippage: float = RETAIL_SLIPPAGE,
     requested_start: object = None,
     requested_end: object = None,
+    max_backtests: int | None = None,
+    run_guard: Callable[[], AbstractContextManager] | None = None,
 ) -> dict:
     """Run the full robustness suite for a user-confirmed IR (or the no-exit
     short-circuit) and return the `RESULT_KEYS` dict. Like `confirm()`, this
@@ -275,18 +295,45 @@ def confirm_robustness(
     IR (round-tripped from the prior translate/correct response) -- whether
     this is a no-exit strategy is read off the SEVERITY_WARNING `exit`
     assumption, not re-derived from the IR alone.
+
+    Phase 12C, the compute boundary. Every check below is cheap and runs
+    first; only then is `run_guard` entered, around the suite and nothing
+    else -- the same "gate at the instant of the expensive call" shape as
+    `translate`'s `before_llm`. So a request that was going to be refused
+    never waits for a run slot, and a run slot is never held by a refusal.
+
+      * `max_backtests`: refuse (`compute.RunTooLargeError`) a full run whose
+        planned backtests exceed it. None = no budget (direct callers).
+        The no-exit path is exempt: it is a handful of backtests on any
+        window, and walk-forward -- the term that grows -- never runs.
+      * `run_guard`: a context-manager factory wrapped around the run itself
+        (the HTTP layer passes `compute.confirm_guard`: a run slot plus a
+        deadline). None = run unguarded.
     """
     validate_ir(ir)
     _reject_unsimulated_risk(ir)
+    _reject_overcomplex(ir)
     _require_runnable_window(ir, price_data)
-    # The requested dates travel with the run so the result can state BOTH
-    # what was asked for and what was judged, side by side.
-    return run_robustness(
-        ir,
-        price_data,
-        assumptions,
-        fees=fees,
-        slippage=slippage,
-        requested_start=requested_start,
-        requested_end=requested_end,
-    )
+    if max_backtests is not None and not is_no_exit_strategy(assumptions):
+        plan = enforce_run_budget(ir, price_data, max_backtests)
+        logger.info(
+            "confirm plan: %d backtests (%d sensitivity + %d folds x %d of %d configs), budget %d",
+            plan.backtests,
+            plan.sensitivity_backtests,
+            plan.folds,
+            plan.configs_per_fold,
+            plan.grid_size,
+            max_backtests,
+        )
+    with run_guard() if run_guard is not None else nullcontext():
+        # The requested dates travel with the run so the result can state
+        # BOTH what was asked for and what was judged, side by side.
+        return run_robustness(
+            ir,
+            price_data,
+            assumptions,
+            fees=fees,
+            slippage=slippage,
+            requested_start=requested_start,
+            requested_end=requested_end,
+        )
