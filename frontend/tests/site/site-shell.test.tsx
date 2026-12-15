@@ -186,4 +186,17 @@ describe("/methodology: first-class route with the shared content", () => {
     expect(limitations).toHaveTextContent("80% regime-concentration threshold");
     expect(limitations).toHaveTextContent("The default window begins in 2015");
   });
+
+  it("states the Phase 12C limits precisely: the per-fold search cap and the strategy-size limit", () => {
+    render(<MethodologyPage />);
+    // System constants, asserted positively (they are mirrored from
+    // backend/app/robustness/search.py and backend/app/compute.py, and a
+    // backend test pins this copy against those constants).
+    expect(screen.getByTestId("methodology-glossary")).toHaveTextContent(
+      "a fixed, repeatable sample of 125 that always includes your strategy's own values"
+    );
+    expect(screen.getByTestId("methodology-limitations")).toHaveTextContent(
+      "Strategies with more than ten adjustable numbers"
+    );
+  });
 });

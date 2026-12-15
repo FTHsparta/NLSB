@@ -183,7 +183,13 @@
     ],
     "aggregate_is_sharpe": null,
     "aggregate_oos_sharpe": null,
-    "degradation": null
+    "degradation": null,
+    "search": {
+      "grid_size": 5,
+      "configs_per_fold": 5,
+      "sampled": false,
+      "seed": null
+    }
   },
   "deflated_sharpe": {
     "n_trials": 5,

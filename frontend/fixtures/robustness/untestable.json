@@ -195,7 +195,13 @@
     ],
     "aggregate_is_sharpe": 9.547151494255075,
     "aggregate_oos_sharpe": -95.0429598027047,
-    "degradation": 104.59011129695978
+    "degradation": 104.59011129695978,
+    "search": {
+      "grid_size": 125,
+      "configs_per_fold": 125,
+      "sampled": false,
+      "seed": null
+    }
   },
   "deflated_sharpe": {
     "n_trials": 15,

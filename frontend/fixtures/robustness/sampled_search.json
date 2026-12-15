@@ -1,0 +1,347 @@
+{
+  "kind": "full",
+  "no_exit": null,
+  "sensitivity": [
+    {
+      "param_id": "indicators.rsi.period",
+      "kind": "period",
+      "stated_value": 14,
+      "grid_points": [
+        {
+          "value": 10,
+          "sharpe_ratio": 0.6271369647485822,
+          "per_period_sharpe_ratio": 0.039505915397634025,
+          "total_return": 0.07034796585037402,
+          "num_trades": 2,
+          "error": null
+        },
+        {
+          "value": 12,
+          "sharpe_ratio": 0.3432564818606644,
+          "per_period_sharpe_ratio": 0.02162312587891123,
+          "total_return": 0.04401465393662511,
+          "num_trades": 1,
+          "error": null
+        },
+        {
+          "value": 14,
+          "sharpe_ratio": null,
+          "per_period_sharpe_ratio": null,
+          "total_return": 0.0,
+          "num_trades": 0,
+          "error": null
+        },
+        {
+          "value": 16,
+          "sharpe_ratio": null,
+          "per_period_sharpe_ratio": null,
+          "total_return": 0.0,
+          "num_trades": 0,
+          "error": null
+        },
+        {
+          "value": 18,
+          "sharpe_ratio": null,
+          "per_period_sharpe_ratio": null,
+          "total_return": 0.0,
+          "num_trades": 0,
+          "error": null
+        }
+      ],
+      "peakiness": 0.45266105945728274,
+      "robustness_label": "moderate"
+    },
+    {
+      "param_id": "entry.all_of.0.right",
+      "kind": "threshold",
+      "stated_value": 30,
+      "grid_points": [
+        {
+          "value": 24,
+          "sharpe_ratio": null,
+          "per_period_sharpe_ratio": null,
+          "total_return": 0.0,
+          "num_trades": 0,
+          "error": null
+        },
+        {
+          "value": 27,
+          "sharpe_ratio": null,
+          "per_period_sharpe_ratio": null,
+          "total_return": 0.0,
+          "num_trades": 0,
+          "error": null
+        },
+        {
+          "value": 30,
+          "sharpe_ratio": null,
+          "per_period_sharpe_ratio": null,
+          "total_return": 0.0,
+          "num_trades": 0,
+          "error": null
+        },
+        {
+          "value": 33,
+          "sharpe_ratio": 0.26712881587247317,
+          "per_period_sharpe_ratio": 0.01682753368613637,
+          "total_return": 0.033014782129724154,
+          "num_trades": 1,
+          "error": null
+        },
+        {
+          "value": 36,
+          "sharpe_ratio": 0.26712881587247317,
+          "per_period_sharpe_ratio": 0.01682753368613637,
+          "total_return": 0.033014782129724154,
+          "num_trades": 1,
+          "error": null
+        }
+      ],
+      "peakiness": 0.0,
+      "robustness_label": "robust (broad plateau)"
+    },
+    {
+      "param_id": "entry.all_of.1.right",
+      "kind": "threshold",
+      "stated_value": 10,
+      "grid_points": [
+        {
+          "value": 8,
+          "sharpe_ratio": null,
+          "per_period_sharpe_ratio": null,
+          "total_return": 0.0,
+          "num_trades": 0,
+          "error": null
+        },
+        {
+          "value": 9,
+          "sharpe_ratio": null,
+          "per_period_sharpe_ratio": null,
+          "total_return": 0.0,
+          "num_trades": 0,
+          "error": null
+        },
+        {
+          "value": 10,
+          "sharpe_ratio": null,
+          "per_period_sharpe_ratio": null,
+          "total_return": 0.0,
+          "num_trades": 0,
+          "error": null
+        },
+        {
+          "value": 11,
+          "sharpe_ratio": null,
+          "per_period_sharpe_ratio": null,
+          "total_return": 0.0,
+          "num_trades": 0,
+          "error": null
+        },
+        {
+          "value": 12,
+          "sharpe_ratio": null,
+          "per_period_sharpe_ratio": null,
+          "total_return": 0.0,
+          "num_trades": 0,
+          "error": null
+        }
+      ],
+      "peakiness": null,
+      "robustness_label": "insufficient_data"
+    },
+    {
+      "param_id": "exit.right",
+      "kind": "threshold",
+      "stated_value": 70,
+      "grid_points": [
+        {
+          "value": 56,
+          "sharpe_ratio": null,
+          "per_period_sharpe_ratio": null,
+          "total_return": 0.0,
+          "num_trades": 0,
+          "error": null
+        },
+        {
+          "value": 63,
+          "sharpe_ratio": null,
+          "per_period_sharpe_ratio": null,
+          "total_return": 0.0,
+          "num_trades": 0,
+          "error": null
+        },
+        {
+          "value": 70,
+          "sharpe_ratio": null,
+          "per_period_sharpe_ratio": null,
+          "total_return": 0.0,
+          "num_trades": 0,
+          "error": null
+        },
+        {
+          "value": 77,
+          "sharpe_ratio": null,
+          "per_period_sharpe_ratio": null,
+          "total_return": 0.0,
+          "num_trades": 0,
+          "error": null
+        },
+        {
+          "value": 84,
+          "sharpe_ratio": null,
+          "per_period_sharpe_ratio": null,
+          "total_return": 0.0,
+          "num_trades": 0,
+          "error": null
+        }
+      ],
+      "peakiness": null,
+      "robustness_label": "insufficient_data"
+    }
+  ],
+  "walk_forward": {
+    "folds": [
+      {
+        "fold_index": 0,
+        "is_start": "2010-01-01",
+        "is_end": "2010-07-19",
+        "oos_start": "2010-07-20",
+        "oos_end": "2010-10-07",
+        "chosen_params": {
+          "indicators.rsi.period": 12,
+          "entry.all_of.0.right": 36,
+          "entry.all_of.1.right": 9,
+          "exit.right": 56
+        },
+        "is_sharpe": 2.437856817842758,
+        "is_total_return": 0.033313126749937694,
+        "is_num_trades": 2,
+        "oos_sharpe": 1.1570564619246162,
+        "oos_total_return": 0.01700397487771206,
+        "oos_num_trades": 1,
+        "low_confidence": true,
+        "error": null
+      },
+      {
+        "fold_index": 1,
+        "is_start": "2010-03-22",
+        "is_end": "2010-10-07",
+        "oos_start": "2010-10-08",
+        "oos_end": "2010-12-26",
+        "chosen_params": {
+          "indicators.rsi.period": 10,
+          "entry.all_of.0.right": 33,
+          "entry.all_of.1.right": 9,
+          "exit.right": 70
+        },
+        "is_sharpe": 1.2933634370209228,
+        "is_total_return": 0.0610156806712037,
+        "is_num_trades": 2,
+        "oos_sharpe": 0.03225946279935565,
+        "oos_total_return": -0.0005673119973589564,
+        "oos_num_trades": 1,
+        "low_confidence": true,
+        "error": null
+      },
+      {
+        "fold_index": 2,
+        "is_start": "2010-06-10",
+        "is_end": "2010-12-26",
+        "oos_start": "2010-12-27",
+        "oos_end": "2011-03-16",
+        "chosen_params": {
+          "indicators.rsi.period": 12,
+          "entry.all_of.0.right": 36,
+          "entry.all_of.1.right": 9,
+          "exit.right": 56
+        },
+        "is_sharpe": 1.4485095992632637,
+        "is_total_return": 0.057782294112535784,
+        "is_num_trades": 3,
+        "oos_sharpe": 2.4119934293132346,
+        "oos_total_return": 0.023440961921874077,
+        "oos_num_trades": 2,
+        "low_confidence": false,
+        "error": null
+      }
+    ],
+    "aggregate_is_sharpe": 1.7265766180423148,
+    "aggregate_oos_sharpe": 1.2004364513457355,
+    "degradation": 0.5261401666965793,
+    "search": {
+      "grid_size": 625,
+      "configs_per_fold": 125,
+      "sampled": true,
+      "seed": 300
+    }
+  },
+  "deflated_sharpe": {
+    "n_trials": 4,
+    "var_sr_trials": 0.00011620063033621093,
+    "sr0": 0.011341504880695174,
+    "dsr": null
+  },
+  "regime": {
+    "breakdowns": [
+      {
+        "regime": "bear_high_vol",
+        "share_of_time": 0.1461794019933555,
+        "total_return": 0.0,
+        "sharpe_ratio": null,
+        "num_entries": 0,
+        "num_bars": 44
+      },
+      {
+        "regime": "bear_low_vol",
+        "share_of_time": 0.3388704318936877,
+        "total_return": 0.0,
+        "sharpe_ratio": null,
+        "num_entries": 0,
+        "num_bars": 102
+      },
+      {
+        "regime": "bull_high_vol",
+        "share_of_time": 0.19601328903654486,
+        "total_return": 0.0,
+        "sharpe_ratio": null,
+        "num_entries": 0,
+        "num_bars": 59
+      },
+      {
+        "regime": "bull_low_vol",
+        "share_of_time": 0.31893687707641194,
+        "total_return": 0.0,
+        "sharpe_ratio": null,
+        "num_entries": 0,
+        "num_bars": 96
+      }
+    ],
+    "concentrated_regime": null,
+    "concentration_share": null,
+    "marginal_flags": []
+  },
+  "verdict": {
+    "verdict": "SHAKY",
+    "reasons": [
+      "Walk-forward evidence is thin (2/3 folds low_confidence) -- treat any pass/fail read with caution."
+    ],
+    "details": {
+      "total_folds": 3,
+      "low_confidence_folds": 2,
+      "low_confidence_fold_share": 0.6666666666666666,
+      "aggregate_is_sharpe": 1.7265766180423148,
+      "aggregate_oos_sharpe": 1.2004364513457355,
+      "walk_forward_degradation": 0.5261401666965793,
+      "dsr": null,
+      "fragile_params": [],
+      "regime_flags": []
+    }
+  },
+  "window": {
+    "realized_start": "2010-01-01",
+    "realized_end": "2011-05-15",
+    "bar_count": 500,
+    "requested_start": "2010-01-01",
+    "requested_end": "2011-05-15"
+  }
+}

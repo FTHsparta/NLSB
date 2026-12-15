@@ -19,6 +19,10 @@ it atomic. It is now reserved at the instant the model is about to be called,
 so a request rejected for size never consumes a unit, and a translation
 served from cache consumes none either -- while a cache hit still passes the
 rate limiter and still re-validates its IR. Cached IR is not trusted IR.
+
+Phase 12C gave /confirm the same treatment for compute (`app.compute`): a
+per-run backtest budget checked with the cheap refusals, then one run slot
+and a wall-clock deadline held around the suite and nothing else.
 """
 
 from __future__ import annotations
@@ -43,7 +47,7 @@ from pydantic import BaseModel
 from slowapi.errors import RateLimitExceeded
 from starlette.concurrency import run_in_threadpool
 
-from app import abuse
+from app import abuse, compute
 from app.abuse import (
     body_length_exceeds_cap,
     confirm_rate_limit,
@@ -62,6 +66,7 @@ from app.storage.summary_page import render_events_summary
 # global body cap already applies, but this keeps /events cheap independently.
 MAX_EVENT_BODY_BYTES = 4096
 from app.data.market_data import InsufficientDataError, fetch_daily_bars
+from app.engine.meter import DeadlineExceeded
 from app.translation import service
 from app.translation.defaults import Assumption, DefaultingError
 from app.translation.interpreter import IRInterpreterError
@@ -446,12 +451,32 @@ def confirm_route(
         # window it actually judged (INV: no backtest runs on a window it does
         # not report). The fetch above has already refused anything that fell
         # short of this range -- there is no path that narrows it silently.
+        #
+        # Phase 12C: the compute boundary. The budget is checked with the
+        # other cheap refusals; the guard (a run slot plus a deadline) is
+        # entered around the suite alone. The price fetch above deliberately
+        # happens OUTSIDE the slot: a slow vendor must never hold the one
+        # thing every other visitor is waiting for.
         return service.confirm_robustness(
             req.ir,
             price_data,
             assumptions,
             requested_start=req.start,
             requested_end=req.end,
+            max_backtests=compute.max_backtests_per_run(),
+            run_guard=compute.confirm_guard,
         )
     except (IRInterpreterError, DefaultingError, jsonschema.ValidationError) as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
+    except compute.RunTooLargeError as exc:
+        # Client-fixable, named plainly with the start date that fits -- the
+        # same contract as a coverage refusal.
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
+    except compute.ComputeBusy as exc:
+        raise HTTPException(
+            status_code=503, detail=str(exc), headers={"Retry-After": "60"}
+        ) from exc
+    except DeadlineExceeded as exc:
+        # A BaseException by design (see app.engine.meter), so it is caught by
+        # name here; the generic 500 handler would never see it.
+        raise HTTPException(status_code=504, detail=compute.deadline_detail(exc.meter)) from exc

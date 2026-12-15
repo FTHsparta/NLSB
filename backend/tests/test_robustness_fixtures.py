@@ -10,6 +10,7 @@ threshold change and re-commit the regenerated JSON alongside it.
 """
 
 from app.robustness.regime import MARGINAL_BULL_EXCESS_CONFIRMED_THRESHOLD, MARGINAL_BULL_EXCESS_THRESHOLD
+from app.robustness.search import MAX_CONFIGS_PER_FOLD, SEARCH_SEED
 from scripts.dump_robustness_fixtures import (
     build_bull_concentration_confirmed,
     build_bull_concentration_provisional,
@@ -17,6 +18,7 @@ from scripts.dump_robustness_fixtures import (
     build_likely_overfit,
     build_no_exit,
     build_pass,
+    build_sampled_search,
     build_shaky,
     build_untestable,
 )
@@ -95,3 +97,21 @@ def test_build_bull_concentration_with_verdict_pairs_a_real_verdict_with_a_confi
     # And it is genuinely testable, not untestable-in-disguise: real OOS
     # trades in every walk-forward fold are what keep it out of UNTESTABLE.
     assert all(fold["oos_num_trades"] > 0 for fold in result["walk_forward"]["folds"])
+
+
+def test_build_sampled_search_actually_samples_and_says_so():
+    """Phase 12C fixture pin: the ONLY fixture whose walk-forward search is a
+    sample rather than the full grid. If the cap or the builder's strategy
+    changes so the grid fits again, the frontend's sampled-disclosure test
+    would quietly start rendering the full-grid caption instead -- this
+    fails first. It also pins that real folds ran, so the disclosure is
+    never asserted on an empty walk-forward."""
+    result = build_sampled_search()
+    assert result["kind"] == "full"
+    assert result["walk_forward"]["search"] == {
+        "grid_size": 625,
+        "configs_per_fold": MAX_CONFIGS_PER_FOLD,
+        "sampled": True,
+        "seed": SEARCH_SEED,
+    }
+    assert len(result["walk_forward"]["folds"]) >= 2

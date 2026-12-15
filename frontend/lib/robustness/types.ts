@@ -36,11 +36,26 @@ export interface FoldResult {
   error: string | null;
 }
 
+/**
+ * The in-sample search every walk-forward fold ran (Phase 12C,
+ * `backend/app/robustness/search.py`): the full parameter grid when it is
+ * small enough, otherwise a fixed-seed sample that always includes the
+ * stated configuration. `sampled` is the backend's own classification --
+ * the UI reads it, never re-derives it from the two counts.
+ */
+export interface WalkForwardSearch {
+  grid_size: number;
+  configs_per_fold: number;
+  sampled: boolean;
+  seed: number | null;
+}
+
 export interface WalkForwardResult {
   folds: FoldResult[];
   aggregate_is_sharpe: number | null;
   aggregate_oos_sharpe: number | null;
   degradation: number | null;
+  search: WalkForwardSearch;
 }
 
 export interface GridPointResult {

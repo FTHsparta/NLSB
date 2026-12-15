@@ -29,7 +29,7 @@ export const GLOSSARY_TERMS: { term: string; body: string }[] = [
   },
   {
     term: "Walk-forward validation",
-    body: "Rather than testing on all history at once, the data is divided into sequential segments: the strategy is tuned on one, tested on the next, then rolled forward and repeated. It approximates running the strategy through time instead of grading it with hindsight. A large gap between tuned and walk-forward performance indicates the edge does not travel.",
+    body: "Rather than testing on all history at once, the data is divided into sequential segments: the strategy is tuned on one, tested on the next, then rolled forward and repeated. It approximates running the strategy through time instead of grading it with hindsight. A large gap between tuned and walk-forward performance indicates the edge does not travel. Each tuning step tries every combination of nearby parameter values when there are 125 or fewer — true of any strategy with three or fewer adjustable numbers — and otherwise a fixed, repeatable sample of 125 that always includes your strategy's own values. Every result states which.",
   },
   {
     term: "Deflated Sharpe ratio",
@@ -71,7 +71,7 @@ export const LIMITATIONS: { title: string; body: string }[] = [
   },
   {
     title: "A limited strategy vocabulary.",
-    body: "Deflate understands the RSI, SMA, and EMA indicators, compared against one another, against price, or against constants, and combined with and/or logic. It does not support other indicators such as MACD, Bollinger Bands, ATR, or volume-based conditions, nor seasonality or calendar rules, trailing or limit orders, or lookback references such as the highest high of the last N days. Strategies requiring these are declined rather than silently approximated. Stop-loss and take-profit orders are also not yet simulated, and strategies specifying them are declined for the same reason.",
+    body: "Deflate understands the RSI, SMA, and EMA indicators, compared against one another, against price, or against constants, and combined with and/or logic. It does not support other indicators such as MACD, Bollinger Bands, ATR, or volume-based conditions, nor seasonality or calendar rules, trailing or limit orders, or lookback references such as the highest high of the last N days. Strategies requiring these are declined rather than silently approximated. Stop-loss and take-profit orders are also not yet simulated, and strategies specifying them are declined for the same reason. Strategies with more than ten adjustable numbers (indicator periods and thresholds combined) are declined as well: each one multiplies the parameter combinations the robustness checks must search.",
   },
   {
     title: "Several thresholds reflect considered defaults rather than established standards.",

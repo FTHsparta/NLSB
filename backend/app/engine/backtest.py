@@ -9,6 +9,7 @@ import numpy as np
 import pandas as pd
 import vectorbt as vbt
 
+from app.engine import meter
 from app.engine.indicators import wilder_rsi
 from app.engine.signals import rsi_threshold_signals, shift_for_next_bar_execution
 
@@ -111,9 +112,14 @@ def _build_ir_portfolio(
     needs per-bar returns and entry flags) gets them from this SAME
     computation rather than a second vectorbt call -- there is exactly one
     code path from IR to a simulated portfolio.
+
+    That single path is also where a metered run is counted and stopped
+    (Phase 12C, `app.engine.meter`): one tick per portfolio, taken before
+    any work, so an overdue run halts without computing another backtest.
     """
     from app.translation.interpreter import compute_ir_warmup, interpret_ir
 
+    meter.tick()
     entries, exits = interpret_ir(ir, price_data)
     warmup = compute_ir_warmup(ir)
 
@@ -213,6 +219,7 @@ def compute_buy_and_hold_metrics(
     apples-to-apples; win_rate and num_trades are not meaningful for a single
     held position and are set to nan/0 respectively.
     """
+    meter.tick()
     eff_close = close.iloc[warmup:]
 
     entries = pd.Series(False, index=eff_close.index)

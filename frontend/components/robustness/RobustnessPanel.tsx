@@ -82,6 +82,27 @@ export function RobustnessPanel({ sensitivity, walkForward, deflatedSharpe, regi
               {formatNumberOrNA(walkForward.degradation)}
             </span>
           </p>
+          {/* Phase 12C: what each fold's in-sample search covered. Both counts
+              are backend fields, and the caption is picked by the backend's
+              own `sampled` flag -- never by comparing the two numbers here.
+              Shown only when folds exist: with none (a window too short for
+              one), nothing was searched, and "per fold" would describe
+              nothing. Array emptiness is a backend-emitted signal. */}
+          {walkForward.folds.length > 0 && (
+            <p data-testid="walk-forward-search">
+              Configurations searched per fold:{" "}
+              <span data-testid="stat-search-configs" className="font-mono tabular-nums text-foreground">
+                {walkForward.search.configs_per_fold.toLocaleString("en-US")}
+              </span>{" "}
+              of{" "}
+              <span data-testid="stat-search-grid" className="font-mono tabular-nums text-foreground">
+                {walkForward.search.grid_size.toLocaleString("en-US")}
+              </span>
+              {walkForward.search.sampled
+                ? " — a fixed sample that always includes your strategy's own values."
+                : " — the full grid."}
+            </p>
+          )}
           {/* Tables scroll inside their own container on narrow screens
               (min-w keeps columns readable); the page itself never scrolls
               horizontally. */}
