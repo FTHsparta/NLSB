@@ -60,6 +60,7 @@ def extract_tunable_params(ir: dict) -> list[TunableParam]:
     """Walk *ir* and return every tunable parameter with its neighborhood grid."""
     params: list[TunableParam] = []
     indicators = {ind["id"]: ind for ind in ir.get("indicators", [])}
+    roles = _indicator_roles(ir, indicators)
 
     for i, ind in enumerate(ir.get("indicators", [])):
         period = ind["params"]["period"]
@@ -71,7 +72,9 @@ def extract_tunable_params(ir: dict) -> list[TunableParam]:
                 value=period,
                 kind="period",
                 grid=_period_grid(period),
-                identity=("period", ind["type"], ind["source"], period),
+                # Content AND role: two RSI(14)s, one driving the entry and one
+                # the exit, are different parameters, and only their role says so.
+                identity=("period", ind["type"], ind["source"], period, roles.get(ind["id"], ())),
             )
         )
 
@@ -106,6 +109,21 @@ def count_comparisons(ir: dict) -> int:
     return sum(1 for section in ("entry", "exit") for _ in _comparisons(ir[section]))
 
 
+def count_groups(ir: dict) -> int:
+    """`all_of`/`any_of` groups across the entry and exit trees. Each adds
+    schema-validation and evaluation work to every backtest, and a tree can
+    be padded with single-child groups that change nothing about the
+    strategy -- so they are counted, and capped, separately."""
+    return sum(_groups(ir[section]) for section in ("entry", "exit"))
+
+
+def _groups(cond: dict) -> int:
+    for key in ("all_of", "any_of"):
+        if key in cond:
+            return 1 + sum(_groups(c) for c in cond[key])
+    return 0
+
+
 def _comparisons(cond: dict):
     if "all_of" in cond:
         for c in cond["all_of"]:
@@ -115,6 +133,22 @@ def _comparisons(cond: dict):
             yield from _comparisons(c)
     else:
         yield cond
+
+
+def _indicator_roles(ir: dict, indicators: dict) -> dict:
+    """indicator id -> every place it is used, described by content: for
+    each comparison that references it, (section, side, operator, what it is
+    compared against). Sorted, so listing order never leaks in."""
+    roles: dict[str, list] = {}
+    for section in ("entry", "exit"):
+        for comparison in _comparisons(ir[section]):
+            for side, other in (("left", "right"), ("right", "left")):
+                operand = comparison[side]
+                if isinstance(operand, str) and operand in indicators:
+                    roles.setdefault(operand, []).append(
+                        (section, side, comparison["op"], _operand_identity(comparison[other], indicators))
+                    )
+    return {ind_id: tuple(sorted(uses)) for ind_id, uses in roles.items()}
 
 
 def _operand_identity(operand, indicators: dict) -> tuple:

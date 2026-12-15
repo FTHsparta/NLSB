@@ -182,6 +182,35 @@ def test_the_comparison_limit_admits_twenty_conditions_and_declines_twenty_one()
     assert reason is not None and "21 conditions" in reason and "at most 20" in reason
 
 
+def _padded_ir(groups: int) -> dict:
+    """A two-condition strategy whose entry is wrapped in `groups - 1`
+    single-child and/or groups (plus the exit's none): semantically
+    identical to the unpadded strategy, but every group is extra schema
+    validation and evaluation work in every backtest."""
+    entry = {"left": "ema9", "op": "crosses_above", "right": "ema21"}
+    for _ in range(groups):
+        entry = {"all_of": [entry]}
+    return {
+        "asset": {"ticker": "SPY", "asset_class": "equity"},
+        "indicators": [_indicator("ema9", "EMA", 9), _indicator("ema21", "EMA", 21)],
+        "entry": entry,
+        "exit": {"left": "ema9", "op": "crosses_below", "right": "ema21"},
+        "position": {"direction": "long", "size": "full"},
+        "risk": None,
+    }
+
+
+def test_the_group_limit_admits_twenty_and_or_groups_and_declines_twenty_one():
+    """Padding a tree with single-child groups passes the comparison cap and
+    the 40-level structural depth cap, and measured at up to 2.8x a typical
+    backtest's cost on one machine. Groups are capped on their own."""
+    assert compute.MAX_GROUPS == 20
+    assert compute.complexity_reason(_padded_ir(20)) is None
+
+    reason = compute.complexity_reason(_padded_ir(21))
+    assert reason is not None and "21 and/or groups" in reason and "at most 20" in reason
+
+
 def test_confirm_route_declines_too_many_conditions_with_400(api):
     api.use_prices(_price_data(200))
     resp = _confirm(api, _many_comparisons_ir(21))
@@ -391,7 +420,7 @@ def test_a_malformed_deadline_falls_back_to_the_default_instead_of_disabling_it(
     """`float("nan")` parses, and a NaN deadline would never fire -- every
     comparison with NaN is False. Malformed values must not switch it off."""
     monkeypatch.setenv("NLSB_CONFIRM_DEADLINE_SECONDS", raw)
-    assert compute.deadline_seconds() == 150.0
+    assert compute.deadline_seconds() == 180.0
 
 
 def test_confirm_route_answers_503_with_retry_after_when_no_slot_frees(api, monkeypatch):
@@ -556,3 +585,6 @@ def test_the_methodology_page_states_the_limits_the_code_enforces():
     assert f"a fixed, repeatable sample of {MAX_CONFIGS_PER_FOLD}" in copy
     assert f"more than {words[compute.MAX_TUNABLE_PARAMS]} adjustable numbers" in copy
     assert f"more than {words[compute.MAX_COMPARISONS]} conditions" in copy
+    # One number states both limits on the page, so the two caps must agree.
+    assert compute.MAX_GROUPS == compute.MAX_COMPARISONS
+    assert f"more than {words[compute.MAX_GROUPS]} conditions or and/or groups" in copy

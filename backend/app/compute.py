@@ -12,19 +12,22 @@ visitor from starting twenty of those a minute.
 Four limits now stand between a request and the engine. Each answers a
 different question, and they are listed in the order a request meets them.
 
-1. Strategy size -- `MAX_TUNABLE_PARAMS` (10) and `MAX_COMPARISONS` (20).
-   Refused at /translate, before the gate exists, and again at /confirm for
-   anyone POSTing directly: the two-ended refusal the stop-loss fix uses.
-   These exist because limit 2 counts backtests, and a count is only a
-   faithful proxy for time if each backtest's cost is bounded. Every
-   backtest recomputes every indicator (one per period parameter, so at
-   most 10) and re-evaluates every comparison, including the ones between
-   two indicators that carry no tunable number at all. Measured on a
-   756-bar in-sample window: 21 ms per backtest for a typical strategy, 29
-   at ten indicators and twenty comparisons -- and 154 at 480 comparisons,
-   a schema-valid IR that nothing capped before (the 2,000-node limit is a
-   structural guard, not a cost one). With both caps, the costliest
-   accepted backtest is ~1.4x the typical one.
+1. Strategy size -- `MAX_TUNABLE_PARAMS` (10), `MAX_COMPARISONS` (20) and
+   `MAX_GROUPS` (20 and/or groups). Refused at /translate, before the gate
+   exists, and again at /confirm for anyone POSTing directly: the two-ended
+   refusal the stop-loss fix uses. These exist because limit 2 counts
+   backtests, and a count is only a faithful proxy for time if each
+   backtest's cost is bounded. Every backtest recomputes every indicator
+   (one per period parameter, so at most 10), re-evaluates every
+   comparison -- including those between two indicators, which carry no
+   tunable number at all -- and re-validates the IR, whose cost grows with
+   every and/or group, even a single-child one that changes nothing.
+   Measured on a 756-bar in-sample window: a typical strategy costs 17-25
+   ms per backtest depending on the machine; 480 comparisons, which nothing
+   capped before (the 2,000-node limit is a structural guard, not a cost
+   one), cost 154 ms. The costliest shape all three caps admit -- ten RSIs,
+   whose smoothing is a Python loop, with twenty comparisons -- measured
+   ~33 ms on two different machines: 1.3x and 1.8x their typical.
 
 2. Run size -- `NLSB_MAX_BACKTESTS_PER_RUN` (4,000). Counted before anything
    runs, from the SAME fold schedule (`walk_forward.fold_count`) and search
@@ -49,7 +52,7 @@ different question, and they are listed in the order a request meets them.
    of the API. Anyone past it gets an immediate 503 that says so. Raise the
    concurrency only after moving runs into processes.
 
-4. Wall clock -- `NLSB_CONFIRM_DEADLINE_SECONDS` (150). The backstop for
+4. Wall clock -- `NLSB_CONFIRM_DEADLINE_SECONDS` (180). The backstop for
    whatever a backtest count cannot see: slower hardware than the defaults
    were measured on, contention from /translate threads. Enforced between
    backtests by `app.engine.meter`, so an overdue run stops within one
@@ -57,9 +60,9 @@ different question, and they are listed in the order a request meets them.
 
 On the machine the defaults were measured on, a typical run on the default
 window (2015 to today -- eight folds as of late 2026, ~1,025 backtests)
-takes about 25 seconds, and the largest accepted run (~3,900 backtests, a
-34-year window) about 95. At the costliest accepted strategy shape, the
-full budget comes to ~4,000 x 29 ms = 116 s, still inside the deadline.
+takes 20-25 seconds, and the largest accepted run (~3,900 backtests, a
+34-year window) about 95. The full budget at the costliest accepted shape
+is ~4,000 x 33 ms = 132 s, a quarter under the deadline.
 Every run logs its planned and actual backtest counts and wall-clock time,
 so the production numbers needed to re-calibrate are in the platform logs,
 not in anyone's memory.
@@ -82,7 +85,7 @@ from dataclasses import dataclass
 import pandas as pd
 
 from app.engine.meter import DeadlineExceeded, RunMeter, metered_run
-from app.robustness.params import count_comparisons, extract_tunable_params
+from app.robustness.params import count_comparisons, count_groups, extract_tunable_params
 from app.robustness.search import plan_search
 from app.robustness.walk_forward import (
     DEFAULT_IN_SAMPLE_BARS,
@@ -98,6 +101,7 @@ logger = logging.getLogger("app.compute")
 # not with per-host tuning.
 MAX_TUNABLE_PARAMS = 10
 MAX_COMPARISONS = 20
+MAX_GROUPS = 20
 
 # Backtests a full run performs beyond sensitivity and walk-forward: the
 # return series behind the regime breakdown, and the one behind the
@@ -147,7 +151,7 @@ def queue_seconds() -> float:
 
 
 def deadline_seconds() -> float:
-    return _seconds_knob("NLSB_CONFIRM_DEADLINE_SECONDS", 150.0)
+    return _seconds_knob("NLSB_CONFIRM_DEADLINE_SECONDS", 180.0)
 
 
 # --- 1. Strategy size ---------------------------------------------------------
@@ -174,6 +178,13 @@ def complexity_reason(ir: dict) -> str | None:
             f"{MAX_COMPARISONS} in one run: every condition is re-checked in each of the "
             "thousands of backtests the robustness checks perform. Restate it with "
             "fewer conditions."
+        )
+    groups = count_groups(ir)
+    if groups > MAX_GROUPS:
+        return (
+            f"This strategy combines its conditions through {groups} and/or groups, "
+            f"and Deflate tests at most {MAX_GROUPS} in one run. Restate it with "
+            "simpler logic."
         )
     return None
 
@@ -292,9 +303,12 @@ BUSY_DETAIL = (
     "with your strategy. Please try again in a minute."
 )
 
+# Keyed on the visitor's network address, not on a person -- several
+# people behind one office network or mobile carrier share it -- so the
+# sentence says "your network" rather than claiming the run is theirs.
 CLIENT_BUSY_DETAIL = (
-    "You already have a backtest running or waiting to run. Let it finish, "
-    "then start the next one."
+    "A backtest from your network is already running or waiting to run. "
+    "Please try again once it has finished."
 )
 
 

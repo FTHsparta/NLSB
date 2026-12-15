@@ -255,7 +255,12 @@ def _select_best(scored: list[tuple], stated_values: dict, tunables: list[Tunabl
     """Pick the candidate with the highest IS Sharpe. Ties broken
     deterministically: closest to the stated values, then smallest total
     magnitude (the "simpler" config), then canonical grid order -- so
-    re-running the same fold always picks the same candidate."""
+    re-running the same fold always picks the same candidate.
+
+    "Canonical" means ordered by each parameter's content identity, not its
+    position in the IR (Phase 12C), so the last tie-break -- like the search
+    itself -- cannot depend on how the translator listed the strategy."""
+    by_content = sorted(tunables, key=lambda t: t.identity)
 
     def sort_key(item):
         candidate, sharpe, _num_trades, _total_return, error = item
@@ -264,7 +269,7 @@ def _select_best(scored: list[tuple], stated_values: dict, tunables: list[Tunabl
             abs(candidate[t.param_id] - stated_values[t.param_id]) for t in tunables
         )
         magnitude = sum(abs(v) for v in candidate.values())
-        canonical = tuple(candidate[t.param_id] for t in tunables)
+        canonical = tuple(candidate[t.param_id] for t in by_content)
         return (-sharpe_key, distance_from_stated, magnitude, canonical)
 
     return min(scored, key=sort_key)

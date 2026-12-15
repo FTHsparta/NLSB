@@ -24,7 +24,7 @@ const BUSY =
   "Deflate is busy running other backtests right now — this isn't a problem with your strategy. " +
   "Please try again in a minute.";
 const ALREADY_RUNNING =
-  "You already have a backtest running or waiting to run. Let it finish, then start the next one.";
+  "A backtest from your network is already running or waiting to run. Please try again once it has finished.";
 const STOPPED =
   "This backtest was stopped after 150 seconds and 6,012 simulations, the limit for a single run. " +
   "A shorter date range or a strategy with fewer adjustable numbers will finish sooner.";

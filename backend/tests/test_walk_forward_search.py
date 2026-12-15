@@ -234,9 +234,67 @@ def test_walk_forward_picks_the_same_configuration_however_the_strategy_is_liste
     assert results[False] == results[True]
 
 
+def _twin_rsi_ir(*, swap: bool) -> dict:
+    """Two RSI(14)s with identical content and different jobs -- one drives
+    the entry, the other the exit -- plus enough thresholds to force a
+    sampled search. Content alone cannot tell the twins apart; their role can."""
+    indicators = [_indicator("rsi_in", "RSI", 14), _indicator("rsi_out", "RSI", 14)]
+    if swap:
+        indicators.reverse()
+    return {
+        "asset": {"ticker": "SPY", "asset_class": "equity"},
+        "indicators": indicators,
+        "entry": {"all_of": [{"left": "rsi_in", "op": "<", "right": 30}, {"left": "rsi_in", "op": ">", "right": 5}]},
+        "exit": {"left": "rsi_out", "op": ">", "right": 70},
+        "position": {"direction": "long", "size": "full"},
+        "risk": None,
+    }
+
+
+def test_twin_indicators_with_different_roles_sample_the_same_way_in_either_order():
+    """Only the indicators list is reordered here, so every param_id is the
+    same in both listings and the samples can be compared directly. (Comparing
+    by `identity` would be circular: it is the thing under test.)"""
+    a, b = _twin_rsi_ir(swap=False), _twin_rsi_ir(swap=True)
+    ta, tb = extract_tunable_params(a), extract_tunable_params(b)
+    assert plan_search(ta).sampled  # 5 tunables: 3,125 configurations
+    assert {t.param_id for t in ta} == {t.param_id for t in tb}
+
+    sample_a = {frozenset(c.items()) for c in candidate_configs(ta, plan_search(ta))}
+    sample_b = {frozenset(c.items()) for c in candidate_configs(tb, plan_search(tb))}
+
+    assert sample_a == sample_b
+
+
+def test_the_last_tie_break_does_not_depend_on_parameter_order():
+    """Two candidates tied on Sharpe, distance from the stated values and
+    magnitude: only the final canonical tie-break separates them, and it
+    must pick the same one however the parameters are listed."""
+    ir = _readme_ir(reverse=False)
+    tunables = extract_tunable_params(ir)
+    rsi_period = next(t for t in tunables if t.param_id == "indicators.rsi14.period")
+    entry_threshold = next(t for t in tunables if t.param_id == "entry.all_of.0.right")
+    pair = [rsi_period, entry_threshold]
+    stated = {t.param_id: t.value for t in tunables}
+
+    def candidate(period, threshold):
+        return {**stated, rsi_period.param_id: period, entry_threshold.param_id: threshold}
+
+    # 14 -> 16 and 30 -> 28 versus 14 -> 12 and 30 -> 32: same distance (4),
+    # same magnitude, same Sharpe.
+    scored = [(candidate(16, 28), 1.0, 20, 0.1, None), (candidate(12, 32), 1.0, 20, 0.1, None)]
+    forward = wf_module._select_best(scored, stated, pair)
+    backward = wf_module._select_best(scored, stated, list(reversed(pair)))
+
+    assert forward[0] == backward[0]
+
+
 def test_a_parameter_identity_describes_content_not_position():
     tunables = {t.param_id: t for t in extract_tunable_params(_readme_ir(reverse=False))}
-    assert tunables["indicators.sma200.period"].identity == ("period", "SMA", "close", 200)
+    assert tunables["indicators.sma200.period"].identity == (
+        "period", "SMA", "close", 200,
+        (("entry", "right", ">", ("indicator", "SMA", "close", 50)),),
+    )
     assert tunables["entry.all_of.0.right"].identity == (
         "threshold", "entry", "right", "<", ("indicator", "RSI", "close", 14), 30,
     )

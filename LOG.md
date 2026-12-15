@@ -1685,10 +1685,10 @@ each answering a different question, in the order a request meets them:
 
 | Limit | Default | Refusal |
 |---|---|---|
-| Strategy size | 10 tunable numbers, 20 conditions (code constants) | "unsupported" at /translate; 400 at /confirm |
+| Strategy size | 10 tunable numbers, 20 conditions, 20 and/or groups (code constants) | "unsupported" at /translate; 400 at /confirm |
 | Run size: backtests, counted before the run | 4,000 (`NLSB_MAX_BACKTESTS_PER_RUN`) | 422 naming a start date that fits |
 | Concurrency | 1 running, 4 waiting for up to 30 s, 1 in flight per visitor | 503 + Retry-After; 429 for a second run from one visitor |
-| Wall clock | 150 s (`NLSB_CONFIRM_DEADLINE_SECONDS`) | 504, stopped within one backtest |
+| Wall clock | 180 s (`NLSB_CONFIRM_DEADLINE_SECONDS`) | 504, stopped within one backtest |
 
 **The search rule is one sentence.** Each fold searches the full grid when
 it has at most 125 configurations, and otherwise a fixed-seed uniform sample
@@ -1718,7 +1718,8 @@ strategy's own values"), captioned by the backend's own `sampled` flag.
 Measured on eleven years (seven folds): the README example dropped from 509 s
 to 20.1 s, the seven-number strategy from about four hours to 21.2 s, and the
 three-number strategy stayed at 19.4 s. On the default window as it stands
-today (2015 to now, eight folds) they run in 22.9 s and 21.5 s.
+today (2015 to now, eight folds), the README example runs in 22.9 s and the
+three-number strategy in 21.5 s.
 
 **Lesson — for CPU-bound Python threads, concurrency is not capacity.** The
 same 80 backtests took 15% longer split across two threads than run on one,
@@ -1800,28 +1801,46 @@ each invisible to tests the author wrote:
    way. Two listings of the README example shared 18 of 125 configurations.
    On one synthetic dataset, walk-forward degradation landed on opposite
    sides of the 0.5 verdict gate (+0.673 vs −0.204). Fixed: parameters
-   carry a content identity and the grid is indexed in that order. A test
-   reverses every list in the IR and requires the same sample and the same
-   winners.
+   carry a content identity (for an indicator, its role too: two RSI(14)s,
+   one driving the entry and one the exit, are different parameters), the
+   grid is indexed in that order, and so is the walk-forward's last
+   tie-break. Tests reverse every list in the IR and require the same
+   sample and the same winners.
 2. **New frontend, old backend, crash.** The two sides deploy separately and
    Vercel usually finishes first, so for a few minutes the new panel would
    read `search` off a payload that had none and replace the results with
    the error page. Fixed: `search` is optional and its absence renders
    nothing.
-3. **The cost proxy had a hole.** The tunable cap bounds indicators but not
+3. **The cost proxy had holes.** The tunable cap bounds indicators but not
    comparisons between them, and 480 indicator-vs-indicator conditions pass
-   every other check at 154 ms per backtest, 7× typical. Fixed: a 20-condition
-   cap at both ends. Measured at the caps, the costliest accepted backtest is
-   29 ms, so the full budget is ~116 s, inside the deadline.
+   every other check at 154 ms per backtest, 7× typical. Padding a tree with
+   single-child and/or groups costs too: every backtest re-validates the IR,
+   so 340 such groups measured 2.8× typical on one machine. Fixed: caps of
+   20 conditions and 20 groups at both ends. The costliest shape the caps
+   admit (ten RSIs, whose smoothing is a Python loop) measured ~33 ms per
+   backtest on two different machines, so the full budget is ~132 s, and
+   the deadline moved from 150 s to 180 s to keep a quarter of headroom.
 4. **Waiters starved the thread pool.** On real uvicorn, 45 queued /confirms
    pushed `/health` from 0.06 s to 6.65 s. Fixed: the bounded line, the
-   per-visitor limit, and an `async` health check.
+   per-visitor limit, and an `async` health check. Re-probed with one run
+   going plus 50 requests: `/health` answered in 0.013–0.066 s and worker
+   threads peaked at 15 of 40. The 429 is keyed on the network address, so
+   it says "a backtest from your network", not "you".
 
 The review also caught stale numbers (the default window had grown to eight
 folds; "21,875 backtests" counted only the in-sample search), a fold-count
 test that had become tautological once walk-forward started calling the
 function it checked, and a deadline that `NLSB_CONFIRM_DEADLINE_SECONDS=nan`
 would silently disable. All fixed and pinned.
+
+**Lesson — a review isn't done until the reviewer has checked the fixes.**
+The second pass confirmed four of the five original findings resolved and
+then found that the fix for the fifth had shipped a false number of its
+own. Its "~1.4× typical" was measured on ten SMAs; ten RSIs cost more, and
+group padding more still. It also found a residual in the order fix
+(twins). The fixes above for both are the second round. A fix carries its
+own claims, and those need the same independent check as the original
+work.
 
 **CI had been red for any push since the runner image moved.** By December,
 `ubuntu-latest` resolved to Ubuntu 26.04, which has no prebuilt Python
@@ -1860,7 +1879,7 @@ rather than riding along here.
   every fixture byte-for-byte.
 - No new dependencies.
 
-Suite: backend 359 → 435 (+76: 38 boundary including the copy pin, 37
+Suite: backend 359 → 438 (+79: 39 boundary including the copy pin, 39
 search, 1 fixture pin), frontend 194 → 211 (+17). tsc and eslint clean. CI's
 frontend job ran the real Turbopack `next build` and passed; locally it was
 verified with webpack and Google Fonts mocked, because this sandbox cannot
@@ -1868,5 +1887,6 @@ reach fonts.googleapis.com.
 
 Next: calibrate on Railway. Every run now logs `confirm plan: N backtests`
 and `confirm run ok: N backtests in Xs`, and X/N is the real per-backtest
-cost. Keep budget × cost × 1.4 comfortably under the deadline. Then the full
-result's parked headline metrics.
+cost. Keep budget × cost × 1.8 comfortably under the deadline. Then the
+full result's parked headline metrics, and the RSI smoothing loop, which
+is now the single most expensive thing an accepted strategy can ask for.

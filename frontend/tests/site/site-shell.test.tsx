@@ -198,6 +198,8 @@ describe("/methodology: first-class route with the shared content", () => {
     expect(screen.getByTestId("methodology-limitations")).toHaveTextContent(
       "Strategies with more than ten adjustable numbers"
     );
-    expect(screen.getByTestId("methodology-limitations")).toHaveTextContent("or more than twenty conditions");
+    expect(screen.getByTestId("methodology-limitations")).toHaveTextContent(
+      "or more than twenty conditions or and/or groups"
+    );
   });
 });

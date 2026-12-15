@@ -54,10 +54,11 @@ Each of these is pinned by tests. Do not trade one away for convenience.
 2. **`/confirm` is the only run path.** `/translate` and `/correct` cannot
    reach the engine, and nothing runs until the user confirms the gate.
 3. **What you confirm is what runs.** If the engine can't honestly simulate
-   something the IR says (stops; more than 10 tunable numbers or 20
-   conditions), refuse it deterministically in our code at both ends:
-   "unsupported" at translate, 4xx at confirm. Never rely on the prompt to
-   refuse, and never display a capability that won't run.
+   something the IR says (stops; more than 10 tunable numbers, 20
+   conditions or 20 and/or groups), refuse it deterministically in our
+   code at both ends: "unsupported" at translate, 4xx at confirm. Never
+   rely on the prompt to refuse, and never display a capability that won't
+   run.
 4. **The display corollary.** The frontend renders backend judgment
    verbatim. No thresholds, no verdict logic, no re-derived classifications
    in the UI. A caption may branch only on a backend-emitted enum or boolean.
