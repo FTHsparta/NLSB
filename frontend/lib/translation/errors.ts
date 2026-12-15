@@ -48,14 +48,15 @@ function extractStatus(raw: string): number | null {
  * Statuses this API uses for DELIBERATE refusals whose `detail` the backend
  * wrote for the person who sent the request, not for a log: 422 (a window
  * too long for one run, data that doesn't cover the dates asked for, input
- * too large), 503 (every run slot busy, the daily usage limit), 504 (a run
- * stopped at its deadline). Phase 12C added three of these, and each one
+ * too large), 429 (a run already in flight for this visitor, the rate
+ * limit), 503 (every run slot busy, the daily usage limit), 504 (a run
+ * stopped at its deadline). Phase 12C added four of these, and each one
  * carries the only actionable part of the answer -- the start date that
  * fits, when to try again -- which the generic fallback copy would bury in
  * the collapsed technical details. Display corollary: the backend's sentence
  * is rendered verbatim, never paraphrased or re-derived here.
  */
-const SELF_EXPLAINING_STATUSES = new Set([422, 503, 504]);
+const SELF_EXPLAINING_STATUSES = new Set([422, 429, 503, 504]);
 
 /**
  * The backend's own sentence from a `postJson` error message, or null.

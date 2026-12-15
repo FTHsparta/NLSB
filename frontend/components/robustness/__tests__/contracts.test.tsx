@@ -360,7 +360,7 @@ describe("CONTRACT 10 (Phase 12C): the walk-forward search is disclosed verbatim
   }
 
   it("a full-grid search shows both backend counts and says it searched the full grid", () => {
-    const search = PASS_RESULT.walk_forward!.search;
+    const search = PASS_RESULT.walk_forward!.search!;
     expect(search.sampled).toBe(false);
 
     const line = searchLine(PASS_RESULT);
@@ -372,7 +372,7 @@ describe("CONTRACT 10 (Phase 12C): the walk-forward search is disclosed verbatim
   });
 
   it("a sampled search (a real orchestrator payload, not an edited one) says it was a fixed sample that keeps the strategy's own values", () => {
-    const search = SAMPLED_SEARCH_RESULT.walk_forward!.search;
+    const search = SAMPLED_SEARCH_RESULT.walk_forward!.search!;
     expect(search.sampled).toBe(true);
 
     const line = searchLine(SAMPLED_SEARCH_RESULT);
@@ -389,10 +389,24 @@ describe("CONTRACT 10 (Phase 12C): the walk-forward search is disclosed verbatim
       ...PASS_RESULT,
       walk_forward: {
         ...PASS_RESULT.walk_forward!,
-        search: { ...PASS_RESULT.walk_forward!.search, sampled: true },
+        search: { ...PASS_RESULT.walk_forward!.search!, sampled: true },
       },
     } as RobustnessResult;
     expect(searchLine(forged).text).toContain("a fixed sample");
+  });
+
+  it("renders nothing -- and never crashes -- for a result from a backend that predates the field", () => {
+    // Frontend and backend deploy separately; for a few minutes the new UI
+    // can receive a pre-Phase-12C payload with no `search` key at all.
+    const legacyWalkForward: Record<string, unknown> = { ...PASS_RESULT.walk_forward! };
+    delete legacyWalkForward.search;
+    const legacy = { ...PASS_RESULT, walk_forward: legacyWalkForward } as unknown as RobustnessResult;
+
+    render(<RobustnessResultView result={legacy} />);
+
+    expect(screen.getByTestId("section-walk-forward")).toBeInTheDocument();
+    expect(screen.getByTestId("stat-aggregate-is-sharpe")).toBeInTheDocument();
+    expect(screen.queryByTestId("walk-forward-search")).not.toBeInTheDocument();
   });
 
   it("is absent when walk-forward made no folds -- nothing was searched, so there is nothing to describe", () => {

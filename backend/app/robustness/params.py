@@ -38,6 +38,14 @@ class TunableParam:
     ``path`` is a tuple of dict keys / list indices locating the value
     inside the IR (e.g. ``("indicators", 0, "params", "period")`` or
     ``("entry", "all_of", 0, "right")``) — usable with `get_in`/`set_in`.
+
+    ``identity`` describes the parameter by CONTENT rather than position
+    (Phase 12C): an indicator's type, source and period; a threshold's
+    section, side, operator, opposite operand and value. Listing the same
+    strategy's indicators or conditions in a different order -- which the
+    translator is free to do -- changes every ``path`` and some
+    ``param_id``s but no ``identity``, so `app.robustness.search` orders
+    parameters by it before drawing a sample.
     """
 
     param_id: str
@@ -45,11 +53,13 @@ class TunableParam:
     value: float
     kind: str  # "period" | "threshold"
     grid: tuple
+    identity: tuple = ()
 
 
 def extract_tunable_params(ir: dict) -> list[TunableParam]:
     """Walk *ir* and return every tunable parameter with its neighborhood grid."""
     params: list[TunableParam] = []
+    indicators = {ind["id"]: ind for ind in ir.get("indicators", [])}
 
     for i, ind in enumerate(ir.get("indicators", [])):
         period = ind["params"]["period"]
@@ -61,12 +71,14 @@ def extract_tunable_params(ir: dict) -> list[TunableParam]:
                 value=period,
                 kind="period",
                 grid=_period_grid(period),
+                identity=("period", ind["type"], ind["source"], period),
             )
         )
 
     for section in ("entry", "exit"):
-        for path_suffix, value in _walk_condition(ir[section], ()):
+        for path_suffix, value, comparison, side in _walk_condition(ir[section], ()):
             path = (section, *path_suffix)
+            opposite = comparison["left" if side == "right" else "right"]
             params.append(
                 TunableParam(
                     param_id=f"{section}.{'.'.join(str(p) for p in path_suffix)}",
@@ -74,10 +86,47 @@ def extract_tunable_params(ir: dict) -> list[TunableParam]:
                     value=value,
                     kind="threshold",
                     grid=_threshold_grid(value),
+                    identity=(
+                        "threshold",
+                        section,
+                        side,
+                        comparison["op"],
+                        _operand_identity(opposite, indicators),
+                        value,
+                    ),
                 )
             )
 
     return params
+
+
+def count_comparisons(ir: dict) -> int:
+    """Leaf comparisons across the entry and exit trees -- each one is
+    re-evaluated in every backtest a robustness run performs."""
+    return sum(1 for section in ("entry", "exit") for _ in _comparisons(ir[section]))
+
+
+def _comparisons(cond: dict):
+    if "all_of" in cond:
+        for c in cond["all_of"]:
+            yield from _comparisons(c)
+    elif "any_of" in cond:
+        for c in cond["any_of"]:
+            yield from _comparisons(c)
+    else:
+        yield cond
+
+
+def _operand_identity(operand, indicators: dict) -> tuple:
+    """A comparable, position-free description of one side of a comparison.
+    Every variant starts with a string tag, so identities of different
+    kinds still sort without comparing a tuple to a string."""
+    if isinstance(operand, str):
+        ind = indicators.get(operand)
+        if ind is not None:
+            return ("indicator", ind["type"], ind["source"], ind["params"]["period"])
+        return ("field", operand)
+    return ("number", float(operand))
 
 
 def _walk_condition(cond: dict, prefix: tuple):
@@ -91,7 +140,7 @@ def _walk_condition(cond: dict, prefix: tuple):
         for side in ("left", "right"):
             val = cond[side]
             if isinstance(val, (int, float)) and not isinstance(val, bool):
-                yield prefix + (side,), val
+                yield prefix + (side,), val, cond, side
 
 
 def _period_grid(period: int) -> tuple:

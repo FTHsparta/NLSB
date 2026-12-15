@@ -174,6 +174,74 @@ def test_the_sample_is_pinned_literally():
     ]
 
 
+def _readme_ir(*, reverse: bool) -> dict:
+    """The README's own example (five numbers, a 3,125-configuration grid),
+    listed in one order -- or with every list reversed. Same strategy,
+    different IR, exactly the freedom the translator has."""
+    indicators = [_indicator("rsi14", "RSI", 14), _indicator("sma50", "SMA", 50), _indicator("sma200", "SMA", 200)]
+    entry = [{"left": "rsi14", "op": "<", "right": 30}, {"left": "sma50", "op": ">", "right": "sma200"}]
+    if reverse:
+        indicators.reverse()
+        entry.reverse()
+    return {
+        "asset": {"ticker": "SPY", "asset_class": "equity"},
+        "indicators": indicators,
+        "entry": {"all_of": entry},
+        "exit": {"left": "rsi14", "op": ">", "right": 70},
+        "position": {"direction": "long", "size": "full"},
+        "risk": None,
+    }
+
+
+def _content_of(ir: dict, config: dict) -> frozenset:
+    """A configuration described by what it sets, not where the IR keeps it."""
+    identity = {t.param_id: t.identity for t in extract_tunable_params(ir)}
+    return frozenset((identity[pid], value) for pid, value in config.items())
+
+
+def test_the_sample_does_not_depend_on_the_order_the_strategy_is_listed_in():
+    forward, backward = _readme_ir(reverse=False), _readme_ir(reverse=True)
+    fwd_tunables, bwd_tunables = extract_tunable_params(forward), extract_tunable_params(backward)
+    # The positional ids really do differ between the two listings...
+    assert {t.param_id for t in fwd_tunables} != {t.param_id for t in bwd_tunables}
+
+    fwd = {_content_of(forward, c) for c in candidate_configs(fwd_tunables, plan_search(fwd_tunables))}
+    bwd = {_content_of(backward, c) for c in candidate_configs(bwd_tunables, plan_search(bwd_tunables))}
+
+    # ...and the sampled configurations, described by content, are identical.
+    assert len(fwd) == MAX_CONFIGS_PER_FOLD
+    assert fwd == bwd
+
+
+def test_walk_forward_picks_the_same_configuration_however_the_strategy_is_listed(monkeypatch):
+    """End to end: a score that depends only on WHAT a configuration sets
+    (never on list positions) must yield the same winner on every fold for
+    both listings -- the property the sampled search exists to preserve."""
+
+    def content_score(ir):
+        content = sorted((t.identity[:-1], t.value) for t in extract_tunable_params(ir))
+        return random.Random(repr(content)).random(), 20
+
+    monkeypatch.setattr(wf_module, "run_ir_backtest", _recording_stub(content_score, []))
+    kwargs = dict(in_sample_bars=40, out_of_sample_bars=20, step_bars=20)
+    results = {}
+    for reverse in (False, True):
+        ir = _readme_ir(reverse=reverse)
+        result = run_walk_forward(ir, _price_data(120), **kwargs)
+        results[reverse] = [_content_of(ir, fold.chosen_params) for fold in result.folds]
+
+    assert len(results[False]) == 4
+    assert results[False] == results[True]
+
+
+def test_a_parameter_identity_describes_content_not_position():
+    tunables = {t.param_id: t for t in extract_tunable_params(_readme_ir(reverse=False))}
+    assert tunables["indicators.sma200.period"].identity == ("period", "SMA", "close", 200)
+    assert tunables["entry.all_of.0.right"].identity == (
+        "threshold", "entry", "right", "<", ("indicator", "RSI", "close", 14), 30,
+    )
+
+
 # --- 3. The sampler and its index arithmetic ---------------------------------
 
 
@@ -280,17 +348,36 @@ def test_walk_forward_reports_the_search_it_ran(monkeypatch):
     assert sampled.search == SearchPlan(grid_size=3125, configs_per_fold=125, sampled=True, seed=SEARCH_SEED)
 
 
+def _reference_folds(n_bars: int, is_bars: int, oos_bars: int, step: int) -> list[tuple[int, int]]:
+    """The fold schedule as walk-forward defined it before Phase 12C,
+    restated independently: every start 0, step, 2*step, ... whose in-sample
+    plus out-of-sample span still fits inside the history."""
+    folds = []
+    start = 0
+    while start + is_bars + oos_bars <= n_bars:
+        folds.append((start, start + is_bars))
+        start += step
+    return folds
+
+
 @pytest.mark.parametrize("n_bars", [0, 59, 60, 61, 79, 80, 81, 99, 100, 250])
-def test_fold_count_is_exactly_the_number_of_folds_walk_forward_makes(monkeypatch, n_bars):
-    """`fold_count` is what the budget layer counts from before a run, so it
-    must agree with the run itself at every boundary, not just typical sizes."""
+def test_fold_count_matches_the_original_schedule_at_every_boundary(monkeypatch, n_bars):
+    """`fold_count` is what the budget counts from before a run, and since
+    Phase 12C walk-forward iterates it too -- so comparing the two would
+    compare it with itself. The check that means something is against the
+    original while-loop schedule, restated independently above, including
+    where each fold's windows start."""
     monkeypatch.setattr(wf_module, "run_ir_backtest", _recording_stub(lambda ir: (1.0, 20), []))
     kwargs = dict(in_sample_bars=40, out_of_sample_bars=20, step_bars=20)
     price_data = _price_data(max(n_bars, 1)).iloc[:n_bars]
+    expected = _reference_folds(n_bars, 40, 20, 20)
 
     result = run_walk_forward(_two_tunable_ir(), price_data, **kwargs)
 
-    assert fold_count(n_bars, **kwargs) == len(result.folds)
+    assert fold_count(n_bars, **kwargs) == len(expected) == len(result.folds)
+    for fold, (is_start, oos_start) in zip(result.folds, expected):
+        assert fold.is_start == str(price_data.index[is_start].date())
+        assert fold.oos_start == str(price_data.index[oos_start].date())
 
 
 def test_fold_count_rejects_a_non_positive_step():

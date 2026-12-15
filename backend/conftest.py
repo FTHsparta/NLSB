@@ -77,6 +77,7 @@ def _isolate_abuse_protection(monkeypatch):
     for knob in (
         "NLSB_MAX_BACKTESTS_PER_RUN",
         "NLSB_CONFIRM_MAX_CONCURRENT",
+        "NLSB_CONFIRM_MAX_WAITING",
         "NLSB_CONFIRM_QUEUE_SECONDS",
         "NLSB_CONFIRM_DEADLINE_SECONDS",
     ):
@@ -88,9 +89,11 @@ def _isolate_abuse_protection(monkeypatch):
     translation_cache.clear()
     price_cache.clear()
     compute.run_slots.reset()
+    compute.in_flight.reset()
     yield
     abuse.spend_breaker.reset()
     abuse.reset_rate_limiter()
     translation_cache.clear()
     price_cache.clear()
     compute.run_slots.reset()
+    compute.in_flight.reset()

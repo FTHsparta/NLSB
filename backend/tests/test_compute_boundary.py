@@ -3,15 +3,18 @@
 Four limits stand between a request and the engine, and each is pinned here
 at the layer it lives in AND at the HTTP boundary a stranger actually hits:
 
-  1. Strategy size: more than MAX_TUNABLE_PARAMS adjustable numbers is
-     declined at /translate (before any gate) and at /confirm (direct POST).
+  1. Strategy size: more than MAX_TUNABLE_PARAMS adjustable numbers, or more
+     than MAX_COMPARISONS conditions, is declined at /translate (before any
+     gate) and at /confirm (direct POST).
   2. Run size: a run's backtests are counted before it starts -- exactly, as
-     the meter proves against a real run -- and a window too long for the
-     budget is refused with the start date that fits (tightly: one bar more
-     would not), never clamped. No-exit strategies are exempt.
-  3. Concurrency: at most N runs at once; the rest wait briefly, then get a
-     503 with Retry-After. Cheap refusals never queue, and a run slot is
-     released on every path, including a crash.
+     the meter proves against real runs, sampled and unsampled -- and a
+     window too long for the budget is refused with a start date that still
+     fits a month later, never clamped. No-exit strategies are exempt.
+  3. Concurrency: at most N runs at once and a short line behind them; a
+     full line is refused at once (503), a waiter that times out gets a 503
+     with Retry-After, and a client with a run already in flight gets a
+     429. Cheap refusals never queue, a run slot is released on every path
+     including a crash, and /health never needs a worker thread.
   4. Wall clock: a run past its deadline stops within one backtest -- the
      per-candidate `except Exception` in the sweeps cannot swallow it -- and
      the route answers 504 with the run's actual cost.
@@ -24,6 +27,7 @@ from __future__ import annotations
 import json
 import re
 import threading
+import time
 
 import numpy as np
 import pandas as pd
@@ -153,46 +157,98 @@ def test_confirm_route_declines_an_oversized_strategy_with_400(api):
     assert "adjustable numbers" in resp.json()["detail"]
 
 
+def _many_comparisons_ir(n: int) -> dict:
+    """Two indicators and `n` indicator-vs-indicator comparisons: only two
+    tunable numbers, so the tunable cap alone would never notice it."""
+    crosses = [{"left": "ema9", "op": "crosses_above", "right": "ema21"} for _ in range(n - 1)]
+    return {
+        "asset": {"ticker": "SPY", "asset_class": "equity"},
+        "indicators": [_indicator("ema9", "EMA", 9), _indicator("ema21", "EMA", 21)],
+        "entry": {"any_of": crosses} if len(crosses) > 1 else crosses[0],
+        "exit": {"left": "ema9", "op": "crosses_below", "right": "ema21"},
+        "position": {"direction": "long", "size": "full"},
+        "risk": None,
+    }
+
+
+def test_the_comparison_limit_admits_twenty_conditions_and_declines_twenty_one():
+    """Comparisons between indicators carry no tunable number, yet each one is
+    re-evaluated in every backtest; 480 of them measured at 7x a typical
+    backtest's cost. The tunable cap cannot see them -- this cap does."""
+    assert compute.MAX_COMPARISONS == 20
+    assert compute.complexity_reason(_many_comparisons_ir(20)) is None
+
+    reason = compute.complexity_reason(_many_comparisons_ir(21))
+    assert reason is not None and "21 conditions" in reason and "at most 20" in reason
+
+
+def test_confirm_route_declines_too_many_conditions_with_400(api):
+    api.use_prices(_price_data(200))
+    resp = _confirm(api, _many_comparisons_ir(21))
+
+    assert resp.status_code == 400
+    assert "conditions" in resp.json()["detail"]
+    assert compute.run_slots.active == 0
+
+
 # --- 2. Run size -------------------------------------------------------------
 
 
-def test_the_plan_counts_exactly_the_backtests_a_real_run_performs():
+@pytest.mark.parametrize(
+    "ir_factory, n_bars, expected",
+    [
+        # Full grid: 2 tunables (10 sensitivity points), 25 configs, 7 folds.
+        (_two_tunable_ir, 200, 10 + 7 * (25 + 1) + 2),
+        # Sampled: 4 tunables (20 points), 625-config grid searched at 125, 2 folds.
+        (lambda: _full_ir(tunables=4), 100, 20 + 2 * (125 + 1) + 2),
+    ],
+    ids=["full-grid", "sampled"],
+)
+def test_the_plan_counts_exactly_the_backtests_a_real_run_performs(ir_factory, n_bars, expected):
     windows = dict(in_sample_bars=60, out_of_sample_bars=20, step_bars=20)
-    ir = _two_tunable_ir()
-    price_data = _price_data(200)
+    ir = ir_factory()
+    price_data = _price_data(n_bars)
     plan = compute.plan_run(ir, len(price_data), **windows)
-    assert plan.folds == 7
 
     with metered_run(None) as meter:
         run_robustness(ir, price_data, [], **windows)
 
-    assert meter.backtests == plan.backtests == 10 + 7 * (25 + 1) + 2
+    assert meter.backtests == plan.backtests == expected
 
 
 def test_the_default_window_fits_the_default_budget_with_room_to_spare():
-    """The default 2015-to-today window is ~2,770 bars (7 folds): a typical
-    three-number strategy plans 899 backtests, and even the largest strategy
-    Deflate accepts stays far inside the 4,000 budget."""
+    """Eleven years of daily bars (~2,770, seven folds) plan 899 backtests for
+    a typical three-number strategy. The default window grows with time --
+    2015 to today was ~3,000 bars and eight folds by late 2026, 1,025
+    backtests -- and even the largest strategy Deflate accepts stays far
+    inside the 4,000 budget on it."""
     assert compute.plan_run(_full_ir(tunables=3), 2770).backtests == 15 + 7 * 126 + 2 == 899
-    assert compute.plan_run(_full_ir(tunables=10), 2770).backtests < compute.max_backtests_per_run()
+    assert compute.plan_run(_full_ir(tunables=3), 3003).backtests == 15 + 8 * 126 + 2 == 1025
+    assert compute.plan_run(_full_ir(tunables=10), 3003).backtests < compute.max_backtests_per_run()
 
 
-def test_a_too_long_window_is_refused_with_the_tightest_start_date_that_fits():
+def test_a_too_long_window_is_refused_with_a_start_date_that_still_fits_a_month_later():
+    """The suggestion keeps the requested end, and with no end date that end
+    is "today" -- so a start that fits to the exact bar would be refused again
+    the next trading day. It must fit with SUGGESTION_SLACK_BARS of new history
+    on top, and be no more conservative than that slack requires."""
     ir = _full_ir()  # 15 sensitivity + 126 per fold + 2
     price_data = _price_data(1600)
     budget = 200  # fits one fold (143), not two (269)
+    slack = compute.SUGGESTION_SLACK_BARS
 
     with pytest.raises(compute.RunTooLargeError) as exc_info:
         compute.enforce_run_budget(ir, price_data, budget)
 
     message = str(exc_info.value)
     suggested = re.search(r"on or after (\d{4}-\d{2}-\d{2})", message).group(1)
-    position = price_data.index.get_loc(pd.Timestamp(suggested))
-    fitting_bars = len(price_data) - position
+    bars_from_suggestion = len(price_data) - price_data.index.get_loc(pd.Timestamp(suggested))
 
-    # Starting there fits; starting one bar earlier would not.
-    assert compute.plan_run(ir, fitting_bars).backtests <= budget
-    assert compute.plan_run(ir, fitting_bars + 1).backtests > budget
+    # Fits today, and still fits once a month of new bars has arrived...
+    assert compute.plan_run(ir, bars_from_suggestion).backtests <= budget
+    assert compute.plan_run(ir, bars_from_suggestion + slack).backtests <= budget
+    # ...and is exactly that conservative: one more bar beyond the slack would not fit.
+    assert compute.plan_run(ir, bars_from_suggestion + slack + 1).backtests > budget
     assert "years of history" in message
 
 
@@ -265,6 +321,77 @@ def test_the_concurrency_cap_is_read_at_call_time(monkeypatch):
 def test_releasing_an_idle_slot_is_a_loud_bug_not_a_silent_one():
     with pytest.raises(RuntimeError):
         compute.RunSlots().release()
+
+
+def test_a_full_line_is_refused_at_once_instead_of_holding_a_thread(monkeypatch):
+    """Every waiter holds one of the server's shared worker threads, so the
+    line is short and a request that finds it full must not wait at all --
+    not even for its own (long) timeout."""
+    monkeypatch.setenv("NLSB_CONFIRM_MAX_WAITING", "1")
+    slots = compute.RunSlots()
+    assert slots.acquire(timeout=0)  # running
+    waiter = threading.Thread(target=slots.acquire, kwargs={"timeout": 2})
+    waiter.start()
+    deadline = time.monotonic() + 2
+    while slots.waiting < 1 and time.monotonic() < deadline:
+        time.sleep(0.005)
+    assert slots.waiting == 1  # the line is now full
+
+    started = time.monotonic()
+    assert not slots.acquire(timeout=30)
+    assert time.monotonic() - started < 0.5
+
+    slots.release()  # the waiter takes the slot...
+    waiter.join()
+    slots.release()  # ...and gives it back
+    assert slots.active == 0 and slots.waiting == 0
+
+
+def test_one_client_cannot_hold_two_places(monkeypatch):
+    registry = compute.InFlightClients()
+    with registry.claim("203.0.113.7"):
+        with pytest.raises(compute.ClientBusy):
+            with registry.claim("203.0.113.7"):
+                pass
+        with registry.claim("198.51.100.2"):  # anyone else is unaffected
+            pass
+    with registry.claim("203.0.113.7"):  # and the claim was released
+        pass
+
+
+def test_confirm_route_answers_429_when_this_client_already_has_a_run_in_flight(api):
+    import app.main as main
+    from starlette.requests import Request
+
+    api.use_prices(_price_data(200))
+    # TestClient requests arrive from one fixed peer; claim it as a run in flight.
+    me = main.abuse.client_identity(Request({"type": "http", "headers": [], "client": ("testclient", 50000)}))
+    with compute.in_flight.claim(me):
+        resp = _confirm(api, _full_ir())
+
+    assert resp.status_code == 429
+    assert resp.json()["detail"] == compute.CLIENT_BUSY_DETAIL
+    assert compute.run_slots.active == 0
+    assert me not in compute.in_flight
+
+
+def test_health_never_needs_a_worker_thread():
+    """Queued /confirm requests occupy worker threads; /health answers on the
+    event loop, so the platform's health check can't be starved into
+    restarting the container mid-run."""
+    import inspect
+
+    import app.main as main
+
+    assert inspect.iscoroutinefunction(main.health)
+
+
+@pytest.mark.parametrize("raw", ["nan", "inf", "-5", "soon"])
+def test_a_malformed_deadline_falls_back_to_the_default_instead_of_disabling_it(monkeypatch, raw):
+    """`float("nan")` parses, and a NaN deadline would never fire -- every
+    comparison with NaN is False. Malformed values must not switch it off."""
+    monkeypatch.setenv("NLSB_CONFIRM_DEADLINE_SECONDS", raw)
+    assert compute.deadline_seconds() == 150.0
 
 
 def test_confirm_route_answers_503_with_retry_after_when_no_slot_frees(api, monkeypatch):
@@ -413,18 +540,19 @@ def test_the_direct_confirm_path_also_declines_an_oversized_strategy():
 
 
 def test_the_methodology_page_states_the_limits_the_code_enforces():
-    """/methodology states both Phase 12C constants in words, and copy is the
+    """/methodology states the Phase 12C constants in words, and copy is the
     one place a changed constant would go stale silently. This crosses the
     repo boundary on purpose -- the fixture dumpers already do -- so changing
-    either constant without its sentence fails here, in the backend suite,
+    any of them without its sentence fails here, in the backend suite,
     next to the code that changed."""
     from pathlib import Path
 
     copy = (
         Path(__file__).resolve().parents[2] / "frontend" / "components" / "chrome" / "howDeflateWorksContent.ts"
     ).read_text(encoding="utf-8")
-    words = {10: "ten"}
+    words = {10: "ten", 20: "twenty"}
 
     assert f"when there are {MAX_CONFIGS_PER_FOLD} or fewer" in copy
     assert f"a fixed, repeatable sample of {MAX_CONFIGS_PER_FOLD}" in copy
     assert f"more than {words[compute.MAX_TUNABLE_PARAMS]} adjustable numbers" in copy
+    assert f"more than {words[compute.MAX_COMPARISONS]} conditions" in copy

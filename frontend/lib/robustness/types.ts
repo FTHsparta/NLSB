@@ -55,7 +55,12 @@ export interface WalkForwardResult {
   aggregate_is_sharpe: number | null;
   aggregate_oos_sharpe: number | null;
   degradation: number | null;
-  search: WalkForwardSearch;
+  /**
+   * Optional on purpose: the frontend and backend deploy separately (Vercel
+   * usually finishes first), and a backend from before Phase 12C sends no
+   * `search` at all. Its absence must render as nothing, never as a crash.
+   */
+  search?: WalkForwardSearch | null;
 }
 
 export interface GridPointResult {

@@ -3,11 +3,11 @@
 Phase 12C. Walk-forward used to search the FULL Cartesian product of every
 tunable parameter's grid -- five values per parameter, so 5**P
 configurations on every fold, re-run on every fold. That is 125 for a
-three-number strategy and 3,125 for five, and on the default window (seven
-folds) it was the difference between a run measured at 19 seconds and the
-README's own example strategy at 509: twenty-two thousand backtests for one
-request, growing fivefold with every number added. Nothing in the grid
-design was wrong; the product was.
+three-number strategy and 3,125 for five. Over eleven years of daily bars
+(seven folds) it was the difference between a run measured at 19 seconds
+and the README's own example strategy at 509: about twenty-two thousand
+backtests for one request, growing fivefold with every number added.
+Nothing in the grid design was wrong; the product was.
 
 The rule now, one sentence long: search the full grid when it has at most
 `MAX_CONFIGS_PER_FOLD` configurations, and otherwise a fixed-seed uniform
@@ -27,7 +27,7 @@ order. Uniform random search is the standard answer (Bergstra & Bengio,
 guarantee does not depend on the grid's dimension: 125 independent draws
 land at least one configuration in the best 5% of the full grid with
 probability 1 - 0.95**125 ~= 99.8%, whether that grid holds 625 points or
-9.7 million. Drawing without replacement, as here, only improves on that.
+9.8 million. Drawing without replacement, as here, only improves on that.
 
 Why the stated configuration is always included: `walk_forward._select_best`
 breaks ties toward the stated values, and a search that could not see them
@@ -37,9 +37,11 @@ Determinism: the sample is a pure function of the grids and `SEARCH_SEED`,
 drawn with Floyd's algorithm (Bentley & Floyd, "Programming Pearls: A
 Sample of Brilliance", CACM 1987) using nothing but `random.Random.random()`
 -- the one method whose output CPython guarantees for a given seed across
-versions. `random.sample` carries no such guarantee. The same strategy on
-the same data therefore always searches the same configurations, today and
-after an interpreter upgrade.
+versions. `random.sample` carries no such guarantee. And the grid is indexed
+in the order of each parameter's CONTENT (`TunableParam.identity`), not the
+order the IR happens to list it in, so the same strategy on the same data
+always searches the same configurations -- however the translator ordered
+its indicators and conditions, today and after an interpreter upgrade.
 
 Disclosure: the plan travels with every walk-forward result
 (`WalkForwardResult.search`), so a reader can see whether the walk-forward
@@ -109,13 +111,24 @@ def candidate_configs(tunables: list[TunableParam], plan: SearchPlan) -> list[di
     if not plan.sampled:
         return [dict(zip(ids, values)) for values in itertools.product(*grids)]
 
-    stated = _flat_index([t.grid.index(t.value) for t in tunables], grids)
+    # Index the grid in CONTENT order, not list order. The translator may
+    # list the same strategy's indicators and conditions in any order; if the
+    # mixed-radix index followed list position, two orderings of one strategy
+    # would draw different samples -- and could reach different verdicts.
+    # A stable sort keeps exact duplicates (identical conditions) in list
+    # order, where swapping them changes nothing.
+    canon = sorted(tunables, key=lambda t: t.identity)
+    canon_ids = [t.param_id for t in canon]
+    canon_grids = [t.grid for t in canon]
+
+    stated = _flat_index([t.grid.index(t.value) for t in canon], canon_grids)
     rng = random.Random(plan.seed)
     others = _floyd_sample(plan.grid_size - 1, plan.configs_per_fold - 1, rng)
     # Draw from the grid with the stated configuration removed, then map
     # back: indices at or past it shift up by one, so it is never drawn twice.
     chosen = sorted({stated, *(i + 1 if i >= stated else i for i in others)})
-    return [dict(zip(ids, _config_at(i, grids))) for i in chosen]
+    configs = [dict(zip(canon_ids, _config_at(i, canon_grids))) for i in chosen]
+    return [{pid: config[pid] for pid in ids} for config in configs]
 
 
 def _floyd_sample(population: int, k: int, rng: random.Random) -> set[int]:

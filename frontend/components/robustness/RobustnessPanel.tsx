@@ -87,8 +87,10 @@ export function RobustnessPanel({ sensitivity, walkForward, deflatedSharpe, regi
               own `sampled` flag -- never by comparing the two numbers here.
               Shown only when folds exist: with none (a window too short for
               one), nothing was searched, and "per fold" would describe
-              nothing. Array emptiness is a backend-emitted signal. */}
-          {walkForward.folds.length > 0 && (
+              nothing. Array emptiness is a backend-emitted signal. Also
+              absent when the backend predates the field (separate deploys:
+              see `WalkForwardResult.search`). */}
+          {walkForward.search && walkForward.folds.length > 0 && (
             <p data-testid="walk-forward-search">
               Configurations searched per fold:{" "}
               <span data-testid="stat-search-configs" className="font-mono tabular-nums text-foreground">

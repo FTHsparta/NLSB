@@ -32,6 +32,7 @@ from dotenv import load_dotenv
 load_dotenv()
 
 
+import functools
 import hmac
 import json
 import logging
@@ -184,10 +185,15 @@ async def log_requests(request: Request, call_next):
 
 
 @app.get("/health")
-def health() -> dict:
+async def health() -> dict:
     """Trivial and fast on purpose: platform health checks poll this. The
     readiness detail is a BOOLEAN ONLY -- never the key, a prefix, or any
-    other derivative of it (INV-2)."""
+    other derivative of it (INV-2).
+
+    `async` since Phase 12C: it answers on the event loop and never needs a
+    worker thread, so a burst of /confirm requests occupying the threadpool
+    can't fail the platform health check -- which would restart the
+    container and kill the run in progress."""
     return {
         "status": "ok",
         "anthropic_key_present": bool(os.environ.get("ANTHROPIC_API_KEY")),
@@ -464,7 +470,9 @@ def confirm_route(
             requested_start=req.start,
             requested_end=req.end,
             max_backtests=compute.max_backtests_per_run(),
-            run_guard=compute.confirm_guard,
+            run_guard=functools.partial(
+                compute.confirm_guard, client=abuse.client_identity(request)
+            ),
         )
     except (IRInterpreterError, DefaultingError, jsonschema.ValidationError) as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
@@ -472,6 +480,8 @@ def confirm_route(
         # Client-fixable, named plainly with the start date that fits -- the
         # same contract as a coverage refusal.
         raise HTTPException(status_code=422, detail=str(exc)) from exc
+    except compute.ClientBusy as exc:
+        raise HTTPException(status_code=429, detail=str(exc)) from exc
     except compute.ComputeBusy as exc:
         raise HTTPException(
             status_code=503, detail=str(exc), headers={"Retry-After": "60"}

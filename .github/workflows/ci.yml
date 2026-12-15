@@ -13,7 +13,12 @@ on:
 jobs:
   backend:
     name: backend (pytest)
-    runs-on: ubuntu-latest
+    # Pinned, not ubuntu-latest: by December 2026 ubuntu-latest resolved to
+    # Ubuntu 26.04, for which actions/python-versions publishes no 3.14.2
+    # build, so setup-python failed before a single test ran. 3.14.2 is the
+    # version production runs and the lockfile was tested against (see
+    # backend/.python-version), so the runner moves to it, not the reverse.
+    runs-on: ubuntu-24.04
     defaults:
       run:
         working-directory: backend

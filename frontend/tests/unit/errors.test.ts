@@ -1,8 +1,9 @@
 /**
  * `describeError` (Phase 12C addition): deliberate refusals speak for
- * themselves. A 422, 503 or 504 from this API carries a sentence the backend
- * wrote for the user -- the start date that fits, that every run slot is
- * busy, that a run hit its time limit -- and that sentence is now the visible
+ * themselves. A 422, 429, 503 or 504 from this API carries a sentence the
+ * backend wrote for the user -- the start date that fits, that a run is
+ * already in flight, that every run slot is busy, that a run hit its time
+ * limit -- and that sentence is now the visible
  * message. Everything else keeps the friendly status-based copy, and the raw
  * text always stays available in `detail`.
  */
@@ -22,13 +23,16 @@ const TOO_LONG =
 const BUSY =
   "Deflate is busy running other backtests right now — this isn't a problem with your strategy. " +
   "Please try again in a minute.";
+const ALREADY_RUNNING =
+  "You already have a backtest running or waiting to run. Let it finish, then start the next one.";
 const STOPPED =
   "This backtest was stopped after 150 seconds and 6,012 simulations, the limit for a single run. " +
   "A shorter date range or a strategy with fewer adjustable numbers will finish sooner.";
 
-describe("deliberate refusals (422 / 503 / 504) show the backend's own sentence", () => {
+describe("deliberate refusals (422 / 429 / 503 / 504) show the backend's own sentence", () => {
   it.each([
     [422, TOO_LONG],
+    [429, ALREADY_RUNNING],
     [503, BUSY],
     [504, STOPPED],
   ])("%i: the visible message is the detail, verbatim; the raw text is preserved", (status, sentence) => {
@@ -77,4 +81,9 @@ describe("anything else keeps the friendly status-based copy", () => {
     const described = describeError(rejected("/confirm", 400, body), "confirm");
     expect(described.message).toMatch(/couldn't be processed/i);
   });
+});
+
+it("a 429 without a JSON sentence keeps the rate-limited copy", () => {
+  const described = describeError(rejected("/correct", 429, "rate limited"), "correct");
+  expect(described.message).toMatch(/rate-limited while applying your correction/i);
 });
