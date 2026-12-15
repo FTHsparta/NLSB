@@ -1863,12 +1863,24 @@ the frame's identity, with the frame held so the id cannot be recycled. A
 cached series is the same object the same function produced, and a test
 runs a full robustness analysis metered and unmetered and requires the
 serialized results to be identical. With the memo, the costliest accepted
-run takes 108 s here, 1.3× a typical strategy on the same window (82 s,
+run takes 108 s here, 1.3–1.4× a typical strategy on the same window (82 s,
 down from 95 s as a side effect); the reviewer's 164 s was measured before
-the memo, on a machine faster than this one. The backtest count is a faithful
+the memo, on a machine faster than this one, and 103–104 s after it. The backtest count is a faithful
 proxy again because each backtest's cost is, not because the proxy learned
-a fudge factor. The deadline stays at 180 s, 40% above the costliest
-accepted run, which leaves room for hardware a fifth slower.
+a fudge factor. The deadline stays at 180 s, and the costliest accepted
+run finishes 40% under it, which leaves room for hardware a fifth slower.
+
+**The fourth pass checked the memo itself, and found the one input that
+broke its promise.** JSON Schema counts `14.0` as an integer, and Python
+hashes `14.0 == 14`, but the indicator code does not treat them alike. A
+schema-valid IR with one RSI period written as `14.0` and another as `14`
+let the float borrow the int's memoized series, so the metered run completed
+where an unmetered one would have raised. The memo key now carries the
+period's type, and a test pins that both paths fail identically. It also
+found one contrived order residual: two RSI(14) twins compared with "< 30"
+inside one OR group, where only the twin's role told the thresholds apart. A
+threshold now identifies the indicator it is compared against by role as
+well as content. Each fix is pinned by a test shown to fail without it.
 
 **CI had been red for any push since the runner image moved.** By December,
 `ubuntu-latest` resolved to Ubuntu 26.04, which has no prebuilt Python
@@ -1884,7 +1896,12 @@ so this copy is flagged for review. A backend test pins each sentence to the
 constant it states, so changing a constant without its sentence fails next
 to the code that changed.
 
-**Parked (found, not fixed):** 20 cases in `test_ir_fuzzing.py` POST to
+**Parked (found, not fixed):** an IR whose indicator period is written as
+a float (`14.0`) passes schema validation and then fails inside the RSI
+loop, so `/confirm` answers 500 rather than a clean 400. That predates this
+phase and behaves the same with or without the memo; the fix is to reject
+or coerce non-integer-typed periods at the run boundary. Separately, 20
+cases in `test_ir_fuzzing.py` POST to
 /confirm without overriding the price fetcher, so they call real yfinance; a
 probe caught them reaching `fc.yahoo.com`. In CI they depend on Yahoo.
 Offline, the 19 "hostile IR is rejected cleanly" cases still pass, but
@@ -1908,7 +1925,7 @@ rather than riding along here.
   bit-identical against an unmetered run.
 - No new dependencies.
 
-Suite: backend 359 → 442 (+83: 42 search, 40 boundary including the copy
+Suite: backend 359 → 444 (+85: 43 search, 41 boundary including the copy
 pin, 1 fixture pin), frontend 194 → 211 (+17). tsc and eslint clean. CI's
 frontend job ran the real Turbopack `next build` and passed; locally it was
 verified with webpack and Google Fonts mocked, because this sandbox cannot
@@ -1916,5 +1933,5 @@ reach fonts.googleapis.com.
 
 Next: calibrate on Railway. Every run now logs `confirm plan: N backtests`
 and `confirm run ok: N backtests in Xs`, and X/N is the real per-backtest
-cost. Keep budget × cost × 1.3 comfortably under the deadline. Then the
+cost. Keep budget × cost × 1.4 comfortably under the deadline. Then the
 full result's parked headline metrics.

@@ -298,12 +298,16 @@ def test_a_parameter_identity_describes_content_not_position():
         "all_of",
         (("comparison", "<", rsi14, ("number", 30.0)), ("comparison", ">", sma50, sma200)),
     )
+    rsi14_roles = (
+        ("entry", "left", "<", ("number", 30.0), (entry_group,)),
+        ("exit", "left", ">", ("number", 70.0), ()),
+    )
 
     assert tunables["indicators.sma200.period"].identity == (
         "period", "SMA", "close", 200, (("entry", "right", ">", sma50, (entry_group,)),),
     )
     assert tunables["entry.all_of.0.right"].identity == (
-        "threshold", "entry", "right", "<", rsi14, 30, (entry_group,),
+        "threshold", "entry", "right", "<", (*rsi14, rsi14_roles), 30, (entry_group,),
     )
 
 
@@ -363,10 +367,33 @@ def _branchy_ir(*, swap: bool) -> dict:
     }
 
 
+def _twins_in_one_group_ir(*, swap: bool) -> dict:
+    """Two RSI(14) twins, each compared with "< 30" inside ONE OR group, one
+    of them also driving the exit. Same content, same group, different jobs:
+    only the role of the indicator each threshold is compared against tells
+    the two thresholds apart. Swapping the OR's children is the same strategy."""
+    branches = [{"left": "rsi_a", "op": "<", "right": 30}, {"left": "rsi_b", "op": "<", "right": 30}]
+    if swap:
+        branches.reverse()
+    return {
+        "asset": {"ticker": "SPY", "asset_class": "equity"},
+        "indicators": [_indicator("rsi_a", "RSI", 14), _indicator("rsi_b", "RSI", 14)],
+        "entry": {"any_of": branches},
+        "exit": {"left": "rsi_b", "op": ">", "right": 70},
+        "position": {"direction": "long", "size": "full"},
+        "risk": None,
+    }
+
+
 @pytest.mark.parametrize(
     "factory",
-    [_branchy_ir, lambda swap: _readme_ir(reverse=swap), lambda swap: _twin_rsi_ir(swap=swap)],
-    ids=["same-threshold-in-two-branches", "readme-reversed", "twin-indicators"],
+    [
+        _branchy_ir,
+        lambda swap: _readme_ir(reverse=swap),
+        lambda swap: _twin_rsi_ir(swap=swap),
+        _twins_in_one_group_ir,
+    ],
+    ids=["same-threshold-in-two-branches", "readme-reversed", "twin-indicators", "twins-in-one-group"],
 )
 def test_two_listings_of_one_strategy_search_the_same_strategies(factory):
     """The strongest form of the order-independence claim, checked without

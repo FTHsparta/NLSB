@@ -58,8 +58,8 @@ the same rule keeps the concurrency limit meaning what it says.
 
 The defaults were measured on a 2-core sandbox: a typical strategy costs
 ~21 ms per backtest, and the costliest shape the strategy-size caps admit
-(ten RSIs, twenty conditions, twenty and/or groups) ~1.3× that, because a
-run computes each indicator series once and reuses it. A typical run on the
+(ten RSIs, twenty conditions, twenty and/or groups) ~1.3–1.4× that, because
+a run computes each indicator series once and reuses it. A typical run on the
 default window (~1,000 backtests) takes 20–25 s. The largest accepted window
 (~3,900 backtests) takes ~82 s for a typical strategy and ~108 s for the
 costliest one.
@@ -72,7 +72,7 @@ INFO app.compute: confirm run ok: 899 backtests in 15.2s
 ```
 
 Divide seconds by backtests for the real per-backtest cost, then keep
-`NLSB_MAX_BACKTESTS_PER_RUN` × that cost × ~1.3 (the costliest accepted
+`NLSB_MAX_BACKTESTS_PER_RUN` × that cost × ~1.4 (the costliest accepted
 strategy shape) comfortably under `NLSB_CONFIRM_DEADLINE_SECONDS`. A
 `confirm run deadline:` line means a run hit the wall clock. On the
 measured hardware even the costliest accepted run finishes in ~108 s, so

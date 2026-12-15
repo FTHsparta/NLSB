@@ -97,7 +97,10 @@ def extract_tunable_params(ir: dict) -> list[TunableParam]:
                         section,
                         side,
                         comparison["op"],
-                        _operand_identity(opposite, indicators),
+                        # The indicator it is compared against, by content AND
+                        # role, so "< 30" against each of two RSI(14) twins
+                        # with different jobs is two different parameters.
+                        _operand_identity(opposite, indicators, roles),
                         value,
                         # "RSI < 30" in two different OR branches is two
                         # different parameters; the groups around it say which.
@@ -185,14 +188,17 @@ def _content_key(cond: dict, indicators: dict) -> tuple:
     )
 
 
-def _operand_identity(operand, indicators: dict) -> tuple:
+def _operand_identity(operand, indicators: dict, roles: dict | None = None) -> tuple:
     """A comparable, position-free description of one side of a comparison.
     Every variant starts with a string tag, so identities of different
-    kinds still sort without comparing a tuple to a string."""
+    kinds still sort without comparing a tuple to a string. With `roles`, an
+    indicator is also described by where it is used; without (while the
+    roles themselves are being computed), by content alone."""
     if isinstance(operand, str):
         ind = indicators.get(operand)
         if ind is not None:
-            return ("indicator", ind["type"], ind["source"], ind["params"]["period"])
+            content = ("indicator", ind["type"], ind["source"], ind["params"]["period"])
+            return content if roles is None else (*content, roles.get(operand, ()))
         return ("field", operand)
     return ("number", float(operand))
 

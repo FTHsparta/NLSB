@@ -29,8 +29,8 @@ different question, and they are listed in the order a request meets them.
    smoothing is a Python loop, recomputed for every candidate -- until the
    run's indicator memo (`app.engine.meter`) made each series a one-time
    cost per price frame. With it, the costliest shape all three caps admit
-   (ten RSIs, twenty comparisons, twenty groups) runs at ~1.3x a typical
-   strategy's cost per backtest.
+   (ten RSIs, twenty comparisons, twenty groups) runs at ~1.3-1.4x a
+   typical strategy's cost per backtest.
 
 2. Run size -- `NLSB_MAX_BACKTESTS_PER_RUN` (4,000). Counted before anything
    runs, from the SAME fold schedule (`walk_forward.fold_count`) and search

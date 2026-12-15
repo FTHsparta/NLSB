@@ -181,7 +181,7 @@ def interpret_ir(
         interpreter's own whitelist checks.
     indicator_memo:
         Optional dict of already-computed indicator series for THIS
-        *price_data*, keyed by (type, source, period) and filled as series
+        *price_data*, keyed by (type, source, period type, period) and filled as series
         are computed (Phase 12C: a metered run passes one per price frame,
         see `app.engine.meter`). The whitelist check still runs for every
         indicator, before any lookup. None computes every series.
@@ -209,7 +209,11 @@ def interpret_ir(
                 f"Allowed: {sorted(_ALLOWED_INDICATOR_TYPES)}"
             )
         period: int = ind["params"]["period"]
-        key = (ind_type, ind["source"], period)
+        # The period's TYPE is part of the key: JSON Schema counts 14.0 as an
+        # integer, Python hashes 14.0 == 14, and the indicator functions do
+        # not treat them alike. Without it, a run with the memo could borrow
+        # a series a run without it would never have computed.
+        key = (ind_type, ind["source"], type(period).__name__, period)
         series = indicator_memo.get(key) if indicator_memo is not None else None
         if series is None:
             source_col = _PRICE_COL[ind["source"]]

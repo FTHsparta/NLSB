@@ -560,6 +560,29 @@ def test_the_indicator_memo_changes_speed_not_results(monkeypatch):
     assert calls_memoized * 5 < calls_plain
 
 
+def test_the_memo_never_lends_a_series_across_a_period_of_a_different_type():
+    """JSON Schema counts 14.0 as an integer and Python hashes 14.0 == 14, but
+    the indicator code does not treat them alike. A float period fails the
+    same way with or without the memo -- the memo must never let it borrow a
+    series computed for an int period that an unmetered run would not have
+    used (an independent review found exactly that)."""
+    ir = {
+        "asset": {"ticker": "SPY", "asset_class": "equity"},
+        "indicators": [_indicator("rsi_a", "RSI", 14), _indicator("rsi_b", "RSI", 14)],
+        "entry": {"left": "rsi_a", "op": "<", "right": 30},
+        "exit": {"left": "rsi_b", "op": ">", "right": 70},
+        "position": {"direction": "long", "size": "full"},
+        "risk": None,
+    }
+    ir["indicators"][1]["params"]["period"] = 14.0
+    windows = dict(in_sample_bars=60, out_of_sample_bars=20, step_bars=20)
+
+    with pytest.raises(TypeError):
+        run_robustness(ir, _price_data(90), [], **windows)
+    with pytest.raises(TypeError), metered_run(None):
+        run_robustness(ir, _price_data(90), [], **windows)
+
+
 def test_confirm_route_maps_the_deadline_to_504_and_frees_the_slot(api, monkeypatch):
     monkeypatch.setenv("NLSB_CONFIRM_DEADLINE_SECONDS", "0")
     api.use_prices(_price_data(200))
